@@ -1,0 +1,16 @@
+{
+  "name": "phantom-proxy",
+  "version": "1.0.0",
+  "description": "Minimal Manifest V3 split-tunnel proxy router focused on YouTube and Twitch with Smart-Link routing and WebRTC leak protection.",
+  "main": "extension/background/background.js",
+  "type": "commonjs",
+  "license": "GPL-3.0-or-later",
+  "scripts": {
+    "test": "node tests/run-all.js",
+    "test:e2e": "node tests/e2e/load-extension.e2e.js",
+    "package:extension": "node scripts/package-extension.js"
+  },
+  "devDependencies": {
+    "jsdom": "^29.0.1"
+  }
+}

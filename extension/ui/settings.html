@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; object-src 'none';">
+  <title>Phantom Proxy Settings</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="settings-body">
+  <div class="accent-bar" aria-hidden="true"></div>
+  <div class="settings-container">
+    <header class="app-header">
+      <div class="brand">
+        <img class="brand-icon" src="../icons/icon128.png" alt="Phantom Proxy">
+        <div>
+          <h1 class="brand-title">Phantom Proxy</h1>
+          <div class="brand-subtitle">Standalone Split-Tunnel Proxy Router for YouTube &amp; Twitch</div>
+        </div>
+      </div>
+      <div class="header-controls">
+        <label class="master-control" title="Master routing switch">
+          <span id="masterStatusDot" class="status-dot status-dot--muted"></span>
+          <span class="master-label">Master Routing</span>
+          <span class="switch">
+            <input id="masterToggle" type="checkbox" aria-label="Master routing toggle">
+            <span class="switch-track"></span>
+          </span>
+        </label>
+      </div>
+    </header>
+
+    <div id="masterPausedBanner" class="status-banner status-banner--muted status-banner--settings is-hidden" role="status">
+      <span class="status-banner-text">Master routing is paused. Saved proxies, YouTube/Twitch routes, and WebRTC policies are preserved while traffic connects directly.</span>
+    </div>
+
+    <section class="section-card" aria-labelledby="proxiesHeading">
+      <div class="section-header">
+        <div>
+          <h2 id="proxiesHeading" class="section-title">Proxies</h2>
+          <p class="section-desc">Configure HTTP, HTTPS, SOCKS4, or SOCKS5 proxies and choose Global, YouTube, or Twitch routing per proxy.</p>
+        </div>
+        <button id="addProxyBtn" type="button" class="btn btn-accent">Add proxy</button>
+      </div>
+      <div id="proxyFeedback" class="feedback-line is-hidden" role="status" aria-live="polite"></div>
+      <div id="proxyContainer" class="proxy-list"></div>
+      <div id="globalControlsContainer" class="control-stack"></div>
+    </section>
+
+    <section class="section-card" aria-labelledby="healthHeading">
+      <div class="section-header">
+        <div>
+          <h2 id="healthHeading" class="section-title">Health</h2>
+          <p class="section-desc">Authoritative browser proxy control, WebRTC protection, and active diagnostics.</p>
+        </div>
+        <div class="health-header-meta">
+          <span id="healthVersion" class="health-version"></span>
+          <span id="healthOverallBadge" class="badge badge--disabled">Checking...</span>
+          <button id="refreshHealthBtn" type="button" class="btn btn-sm">Refresh</button>
+        </div>
+      </div>
+      <div id="healthBody"></div>
+    </section>
+
+    <section class="section-card" aria-labelledby="backupHeading">
+      <div class="section-header">
+        <div>
+          <h2 id="backupHeading" class="section-title">Backup &amp; Restore</h2>
+          <p class="section-desc">Export or import routing settings as JSON. Saved proxy credentials are never exported.</p>
+        </div>
+      </div>
+      <div class="backup-actions">
+        <button id="exportSettingsBtn" type="button" class="btn">Export settings</button>
+        <button id="importSettingsBtn" type="button" class="btn">Import settings</button>
+        <input id="importSettingsInput" type="file" accept="application/json,.json" class="is-hidden" aria-label="Import settings JSON file">
+      </div>
+      <div id="backupFeedback" class="feedback-line is-hidden" role="status" aria-live="polite"></div>
+    </section>
+  </div>
+
+  <script src="../core/messaging.js"></script>
+  <script src="ui-helpers.js"></script>
+  <script src="settings.js"></script>
+</body>
+</html>

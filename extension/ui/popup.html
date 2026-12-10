@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; object-src 'none';">
+  <title>Phantom Proxy</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="popup-body">
+  <div class="accent-bar" aria-hidden="true"></div>
+  <header class="app-header app-header--sticky">
+    <div class="brand">
+      <img class="brand-icon" src="../icons/icon128.png" alt="Phantom Proxy">
+      <div>
+        <h1 class="brand-title">Phantom Proxy</h1>
+        <div class="brand-subtitle">YouTube &amp; Twitch Router</div>
+      </div>
+    </div>
+    <div class="header-controls">
+      <label class="master-control" title="Enable or pause all proxy routing">
+        <span id="masterStatusDot" class="status-dot status-dot--muted"></span>
+        <span class="master-label">Routing</span>
+        <span class="switch">
+          <input id="masterToggle" type="checkbox" aria-label="Master routing toggle">
+          <span class="switch-track"></span>
+        </span>
+      </label>
+      <button id="openSettingsBtn" type="button" class="btn btn-sm">Settings</button>
+    </div>
+  </header>
+
+  <main class="popup-main">
+    <div id="masterPausedBanner" class="status-banner status-banner--muted is-hidden" role="status">
+      <span class="status-banner-text">Master routing is paused. Browser traffic connects directly.</span>
+    </div>
+    <div id="healthAlertBanner" class="status-banner status-banner--warning is-hidden" role="alert">
+      <span id="healthAlertText" class="status-banner-text"></span>
+      <button id="healthAlertBtn" type="button" class="btn btn-sm">Review</button>
+    </div>
+    <div id="popupFeedback" class="feedback-line is-hidden" role="status" aria-live="polite"></div>
+    <div id="proxyList" class="proxy-list"></div>
+  </main>
+
+  <script src="../core/messaging.js"></script>
+  <script src="ui-helpers.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

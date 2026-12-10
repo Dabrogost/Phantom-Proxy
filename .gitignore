@@ -1,0 +1,21 @@
+# Dependencies
+node_modules/
+
+# IDEs and Editors
+.idea/
+.vscode/
+*.sublime-project
+*.sublime-workspace
+.DS_Store
+Thumbs.db
+
+# Chrome Extension Artifacts
+_metadata/
+*.crx
+*.pem
+dist/
+
+# Logs & Temp
+tmp/
+*.log
+*.local
