@@ -18,6 +18,7 @@
   <p>
     <a href="#routing-model">Routing Model</a> &middot;
     <a href="#known-limitations">Limitations</a> &middot;
+    <a href="#compatibility">Compatibility</a> &middot;
     <a href="#features">Features</a> &middot;
     <a href="#installation">Installation</a> &middot;
     <a href="#security">Security</a> &middot;
@@ -61,6 +62,12 @@ Incoming Request
 - **Twitch maximum quality (1080p60fps):** Twitch Smart-Link routing is capped at **1080p60fps** maximum stream quality because playback tokens are requested anonymously through the regional proxy.
 - **YouTube Music unavailable in ad-free regions:** Routing YouTube through an ad-free region also routes `music.youtube.com` as a subdomain of `youtube.com`. Because YouTube Music is not available in those regions, **YouTube Music will be unavailable** while YouTube routing is active on an ad-free region proxy.
 - **No extension-side SOCKS authentication:** Chrome does not support extension-provided username/password authentication for `SOCKS4` or `SOCKS5` proxies in PAC mode. Use an `HTTPS` or `HTTP` proxy endpoint for authenticated servers, or provider-side IP allowlisting for SOCKS.
+
+## Compatibility
+
+- **Ad blockers:** Does not interfere with ad blockers and can be run alongside them.
+- **Other proxy extensions:** May not work well with other browser proxy or VPN extensions. Chrome only allows one extension to own `chrome.proxy.settings` at a time (conflicts are detected and reported in **Health**).
+- **Tested provider & VPN setup:** Tested with the **NordVPN** Windows desktop app alongside NordVPN `HTTPS` proxies configured in Phantom Proxy -- NordVPN allows Phantom Proxy to route traffic through Nord `HTTPS` proxies. No other proxy providers or VPN application setups have been tested.
 
 ## Features
 
