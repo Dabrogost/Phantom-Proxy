@@ -19,3 +19,6 @@ dist/
 tmp/
 *.log
 *.local
+
+# Local agent instructions
+AGENTS.md

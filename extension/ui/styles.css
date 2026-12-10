@@ -49,6 +49,10 @@ body.popup-body {
   overflow: hidden;
 }
 
+html.settings-html {
+  scrollbar-gutter: stable;
+}
+
 body.settings-body {
   min-height: 100vh;
 }
@@ -232,6 +236,25 @@ body.settings-body::-webkit-scrollbar-thumb:hover {
   flex: 1;
 }
 
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.status-pill--paused {
+  border-color: rgba(245, 158, 11, 0.35);
+  background: rgba(245, 158, 11, 0.1);
+  color: #fde68a;
+}
+
 .settings-container {
   max-width: 780px;
   margin: 0 auto;
@@ -296,6 +319,23 @@ body.settings-body::-webkit-scrollbar-thumb:hover {
 .btn:disabled {
   opacity: 0.48;
   cursor: not-allowed;
+}
+
+.btn.is-busy {
+  opacity: 0.72;
+}
+
+.proxy-test-btn,
+.proxy-refresh-btn {
+  min-width: 66px;
+}
+
+.proxy-accept-btn {
+  min-width: 92px;
+}
+
+#refreshHealthBtn {
+  min-width: 64px;
 }
 
 .btn-sm {
@@ -935,12 +975,20 @@ body.settings-body::-webkit-scrollbar-thumb:hover {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .health-version {
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--text-muted);
+  white-space: nowrap;
+}
+
+#healthOverallBadge {
+  min-width: 72px;
+  justify-content: center;
 }
 
 .health-grid {
@@ -1008,6 +1056,7 @@ body.settings-body::-webkit-scrollbar-thumb:hover {
 
 .health-issues {
   margin-top: 10px;
+  min-height: 54px;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1019,6 +1068,13 @@ body.settings-body::-webkit-scrollbar-thumb:hover {
   border: 1px solid var(--border);
   background: var(--bg-elevated);
   font-size: 12px;
+}
+
+.health-issue--empty {
+  min-height: 54px;
+  display: flex;
+  align-items: center;
+  color: var(--text-secondary);
 }
 
 .health-issue--warning {

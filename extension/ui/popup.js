@@ -241,7 +241,9 @@
         pill.type = 'button';
         pill.dataset.service = service.id;
         pill.title = service.title;
+        let pillBusy = false;
         pill.addEventListener('click', async () => {
+          if (pillBusy) return;
           showPopupFeedback('');
           const prevDomains = Array.isArray(pc.domains) ? pc.domains.map(d => ({ ...d })) : [];
           const services = getEnabledServiceIds(pc);
@@ -251,12 +253,14 @@
             .filter(s => services[s.id])
             .map(s => ({ host: s.host, enabled: true }));
 
-          pill.disabled = true;
+          pillBusy = true;
+          pill.setAttribute('aria-busy', 'true');
           syncServicePills();
           syncStatusDisplay();
 
           const res = await saveAllConfigs();
-          pill.disabled = false;
+          pillBusy = false;
+          pill.removeAttribute('aria-busy');
           if (!res || res.ok === false || res.errors?.length) {
             pc.domains = prevDomains;
             syncServicePills();
@@ -345,11 +349,17 @@
       refreshHealth();
     });
 
+    let enabledToggleBusy = false;
     enabledToggle?.addEventListener('change', async (e) => {
+      if (enabledToggleBusy) {
+        e.target.checked = pc.enabled !== false;
+        return;
+      }
       showPopupFeedback('');
       const wasEnabled = pc.enabled !== false;
       const nextEnabled = e.target.checked;
-      enabledToggle.disabled = true;
+      enabledToggleBusy = true;
+      enabledToggle.setAttribute('aria-busy', 'true');
       pc.enabled = nextEnabled;
       if (!nextEnabled) {
         testSerial++;
@@ -360,7 +370,8 @@
       syncStatusDisplay();
 
       const res = await saveAllConfigs();
-      enabledToggle.disabled = false;
+      enabledToggleBusy = false;
+      enabledToggle.removeAttribute('aria-busy');
       if (!res || res.ok === false || res.errors?.length) {
         pc.enabled = wasEnabled;
         e.target.checked = wasEnabled;
@@ -453,11 +464,17 @@
     };
 
     if (masterToggle) {
+      let masterBusy = false;
       masterToggle.onchange = async () => {
+        if (masterBusy) {
+          masterToggle.checked = configState.enabled !== false;
+          return;
+        }
         showPopupFeedback('');
         const previous = configState.enabled !== false;
         const next = masterToggle.checked;
-        masterToggle.disabled = true;
+        masterBusy = true;
+        masterToggle.setAttribute('aria-busy', 'true');
         configState.enabled = next;
         syncMasterIndicator(configState);
         applyGlobalState(false);
@@ -466,7 +483,8 @@
           type: MSG.CONFIG_SET,
           config: { enabled: next }
         });
-        masterToggle.disabled = false;
+        masterBusy = false;
+        masterToggle.removeAttribute('aria-busy');
         if (!res || res.ok === false) {
           configState.enabled = previous;
           syncMasterIndicator(configState);

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="settings-html">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -19,6 +19,9 @@
         </div>
       </div>
       <div class="header-controls">
+        <div id="masterPausedBanner" class="status-pill status-pill--paused is-hidden" role="status" title="Master routing is paused. Saved proxies, YouTube/Twitch routes, and WebRTC policies are preserved while traffic connects directly.">
+          <span class="status-banner-text">Paused · direct traffic</span>
+        </div>
         <label class="master-control" title="Master routing switch">
           <span id="masterStatusDot" class="status-dot status-dot--muted"></span>
           <span class="master-label">Master Routing</span>
@@ -29,10 +32,6 @@
         </label>
       </div>
     </header>
-
-    <div id="masterPausedBanner" class="status-banner status-banner--muted status-banner--settings is-hidden" role="status">
-      <span class="status-banner-text">Master routing is paused. Saved proxies, YouTube/Twitch routes, and WebRTC policies are preserved while traffic connects directly.</span>
-    </div>
 
     <section class="section-card" aria-labelledby="proxiesHeading">
       <div class="section-header">

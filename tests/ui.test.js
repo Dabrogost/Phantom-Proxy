@@ -936,10 +936,17 @@ test('UI bug regressions - visible active errors, unstuck Testing button, Clear 
   await flushUi();
   assert.strictEqual(testBtn.textContent, 'Test');
 
-  // Open an unsaved draft card with typed host, then delete the first card -> draft stays intact
+  // Open an unsaved draft card with typed host, toggle YouTube on draft -> must NOT trigger HEALTH_GET churn
   multiPage.document.getElementById('addProxyBtn').click();
   const draftCard = multiPage.document.querySelectorAll('.proxy-card')[1];
   draftCard.querySelector('.proxy-host').value = 'unsaved-draft.example.com';
+  const healthCallsBeforeDraftToggle = multiPage.messages.filter(m => m.type === 'HEALTH_GET').length;
+  const draftYt = draftCard.querySelector('.route-toggle--youtube');
+  draftYt.checked = true;
+  draftYt.dispatchEvent(new multiPage.window.Event('change', { bubbles: true }));
+  await flushUi();
+  assert.strictEqual(multiPage.messages.filter(m => m.type === 'HEALTH_GET').length, healthCallsBeforeDraftToggle);
+
   slowCard.querySelector('.proxy-edit-btn').click();
   slowCard.querySelector('.proxy-del-server-btn').click();
   await flushUi();

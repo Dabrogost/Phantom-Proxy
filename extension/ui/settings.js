@@ -152,15 +152,22 @@
     bypassToggle.setAttribute('aria-label', 'Bypass Chrome browser services');
     el(bypassSwitch, 'span', 'switch-track');
 
+    let bypassBusy = false;
     bypassToggle.addEventListener('change', async () => {
+      if (bypassBusy) {
+        bypassToggle.checked = configState.chromeServiceProxyBypass !== false;
+        return;
+      }
       showFeedback('proxyFeedback', '');
       const previous = !bypassToggle.checked;
-      bypassToggle.disabled = true;
+      bypassBusy = true;
+      bypassToggle.setAttribute('aria-busy', 'true');
       const result = await sendMutation({
         type: MSG.CONFIG_SET,
         config: { chromeServiceProxyBypass: bypassToggle.checked }
       });
-      bypassToggle.disabled = false;
+      bypassBusy = false;
+      bypassToggle.removeAttribute('aria-busy');
       if (!result || result.ok === false) {
         bypassToggle.checked = previous;
         showFeedback('proxyFeedback', result?.error || 'Unable to update Chrome service bypass.', 'error');
@@ -579,7 +586,12 @@
         const enabledServices = getEnabledServiceIds(pc);
         for (const service of ROUTE_SERVICES) {
           const isChecked = enabledServices[service.id];
+          let routeBusy = false;
           const { row, toggle } = renderServiceOption(service, isChecked, async (e) => {
+            if (routeBusy) {
+              e.target.checked = getEnabledServiceIds(pc)[service.id];
+              return;
+            }
             showCardError('');
             const prevDomains = Array.isArray(pc.domains) ? pc.domains.map(d => ({ ...d })) : [];
             const nextChecked = e.target.checked;
@@ -590,9 +602,11 @@
               .map(s => ({ host: s.host, enabled: true }));
             row.classList.toggle('is-active', nextChecked);
             if (pc.accepted) {
-              toggle.disabled = true;
+              routeBusy = true;
+              toggle.setAttribute('aria-busy', 'true');
               const res = await saveAllConfigs();
-              toggle.disabled = false;
+              routeBusy = false;
+              toggle.removeAttribute('aria-busy');
               if (!res || res.ok === false || res.errors?.length) {
                 pc.domains = prevDomains;
                 e.target.checked = !nextChecked;
@@ -600,9 +614,9 @@
                 showCardError(res?.error || res?.errors?.[0] || `Unable to update ${service.label} routing.`);
                 return;
               }
+              syncAllCardsState(false);
+              onStateChange();
             }
-            syncAllCardsState(false);
-            onStateChange();
           });
           routingOptions.appendChild(row);
         }
@@ -876,11 +890,17 @@
         onStateChange();
       });
 
+      let enabledToggleBusy = false;
       enabledToggle.addEventListener('change', async (e) => {
+        if (enabledToggleBusy) {
+          e.target.checked = pc.enabled !== false;
+          return;
+        }
         showCardError('');
         const wasEnabled = pc.enabled !== false;
         const nextEnabled = e.target.checked;
-        enabledToggle.disabled = true;
+        enabledToggleBusy = true;
+        enabledToggle.setAttribute('aria-busy', 'true');
         pc.enabled = nextEnabled;
         if (!nextEnabled) {
           testSerial++;
@@ -891,7 +911,8 @@
         syncAllCardsState(false);
 
         const res = await saveAllConfigs();
-        enabledToggle.disabled = false;
+        enabledToggleBusy = false;
+        enabledToggle.removeAttribute('aria-busy');
         if (!res || res.ok === false || res.errors?.length) {
           pc.enabled = wasEnabled;
           e.target.checked = wasEnabled;
@@ -1028,7 +1049,7 @@
     return ['Off', 'disabled'];
   }
 
-  async function loadHealthPanel() {
+  async function loadHealthPanel({ manual = false } = {}) {
     const body = document.getElementById('healthBody');
     const badge = document.getElementById('healthOverallBadge');
     const versionEl = document.getElementById('healthVersion');
@@ -1039,9 +1060,9 @@
     if (!body.hasChildNodes()) {
       el(body, 'div', 'help-text', 'Checking proxy and WebRTC diagnostics...');
     }
-    if (refreshBtn) {
-      refreshBtn.disabled = true;
-      refreshBtn.textContent = 'Refreshing...';
+    if (refreshBtn && manual) {
+      refreshBtn.setAttribute('aria-busy', 'true');
+      refreshBtn.classList.add('is-busy');
     }
 
     let health = null;
@@ -1053,8 +1074,8 @@
     if (serial !== healthLoadSerial) return;
 
     if (refreshBtn) {
-      refreshBtn.disabled = false;
-      refreshBtn.textContent = 'Refresh';
+      refreshBtn.removeAttribute('aria-busy');
+      refreshBtn.classList.remove('is-busy');
     }
 
     clearEl(body);
@@ -1134,7 +1155,7 @@
     const issuesWrap = el(body, 'div', 'health-issues');
     const issues = Array.isArray(health.overall?.issues) ? health.overall.issues : [];
     if (issues.length === 0) {
-      el(issuesWrap, 'div', 'health-issue', 'No issues detected.');
+      el(issuesWrap, 'div', 'health-issue health-issue--empty', 'No issues detected.');
     } else {
       for (const issue of issues) {
         const sev = HEALTH_ISSUE_CLASSES.has(String(issue.severity || '').toLowerCase())
@@ -1233,7 +1254,7 @@
     const refreshHealthBtn = document.getElementById('refreshHealthBtn');
 
     if (refreshHealthBtn) {
-      refreshHealthBtn.onclick = () => loadHealthPanel();
+      refreshHealthBtn.onclick = () => loadHealthPanel({ manual: true });
     }
 
     if (!storageSyncAttached && typeof chrome !== 'undefined' && chrome.storage?.onChanged?.addListener) {
@@ -1301,11 +1322,17 @@
     }
 
     if (masterToggle) {
+      let masterBusy = false;
       masterToggle.onchange = async () => {
+        if (masterBusy) {
+          masterToggle.checked = configState.enabled !== false;
+          return;
+        }
         showFeedback('proxyFeedback', '');
         const previous = configState.enabled !== false;
         const next = masterToggle.checked;
-        masterToggle.disabled = true;
+        masterBusy = true;
+        masterToggle.setAttribute('aria-busy', 'true');
         configState.enabled = next;
         syncMasterIndicator(configState);
         proxyController?.syncAllCardsState(false);
@@ -1314,7 +1341,8 @@
           type: MSG.CONFIG_SET,
           config: { enabled: next }
         });
-        masterToggle.disabled = false;
+        masterBusy = false;
+        masterToggle.removeAttribute('aria-busy');
         if (!res || res.ok === false) {
           configState.enabled = previous;
           syncMasterIndicator(configState);
