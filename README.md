@@ -77,7 +77,7 @@ Incoming Request
 - **Browser-Level WebRTC Leak Protection:** Controls `chrome.privacy.network.webRTCIPHandlingPolicy` with `Off`, `Auto (Recommended)`, `Balanced`, and `Strict` modes tied to the master switch and active Global fallback.
 - **Authoritative Health Diagnostics:** Distinguishes requested vs. effective browser state, detects external proxy/WebRTC controller conflicts, reports master-paused state, and flags incomplete releases without exposing proxy hosts or secrets.
 - **Credential-Free Backups:** Export and import versioned JSON configuration backups (`phantom-proxy-settings`) with atomic storage snapshot and rollback on reconciliation failure. Stored credentials are never exported.
-- **OLED-Dark Zero-Build UI:** Pure black interface with YouTube Red and Twitch Purple accents, strict CSP, and zero external fonts, bundlers, or runtime dependencies.
+- **OLED-Dark Zero-Build UI:** Pure black interface with purple and red accents, strict CSP, and zero external fonts, bundlers, or runtime dependencies.
 
 ## Installation
 
