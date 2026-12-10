@@ -99,7 +99,26 @@ function createUiPage(pageType, {
           case 'CONFIG_GET':
             return structuredClone(config);
           case 'CONFIG_SET':
-            Object.assign(config, msg.config);
+            if (msg.config && typeof msg.config === 'object') {
+              Object.assign(config, msg.config);
+            }
+            if (msg.globalAuth && typeof msg.globalAuth === 'object') {
+              const action = msg.globalAuth.action || 'preserve';
+              if (action === 'replace') {
+                config.hasGlobalAuth = true;
+                config.globalAuthEnabled = msg.globalAuth.enabled !== false;
+              } else if (action === 'clear') {
+                config.hasGlobalAuth = false;
+                config.globalAuthEnabled = false;
+              } else if (action === 'preserve') {
+                config.globalAuthEnabled = Boolean(config.hasGlobalAuth && (msg.globalAuth.enabled ?? config.globalAuthEnabled));
+              }
+              return {
+                ok: true,
+                hasGlobalAuth: Boolean(config.hasGlobalAuth),
+                globalAuthEnabled: Boolean(config.globalAuthEnabled)
+              };
+            }
             return { ok: true };
           case 'PROXY_CONFIG_GET':
             return structuredClone(proxies);
@@ -278,7 +297,7 @@ test('Popup & Settings UI - XSS safety renders malicious values as plain text', 
   assert.ok(popupPage.document.querySelector('.proxy-status-text').textContent.includes(xssIp));
 });
 
-test('Settings UI - restricts routing options strictly to Global, YouTube, and Twitch', async () => {
+test('Settings UI - YouTube & Twitch Smart-Link toggles plus custom direct addresses without auto-expansion', async () => {
   let failSave = false;
   const page = createUiPage('settings', {
     proxies: [{
@@ -300,14 +319,15 @@ test('Settings UI - restricts routing options strictly to Global, YouTube, and T
   });
   await page.boot();
 
-  // No custom domain input or Add Domain button exists
-  assert.strictEqual(page.document.querySelectorAll('input.proxy-domain-input, button.proxy-add-domain-btn').length, 0);
-
   const card = page.document.querySelector('.proxy-card');
   const ytToggle = card.querySelector('.route-toggle--youtube');
   const twToggle = card.querySelector('.route-toggle--twitch');
+  const domainInput = card.querySelector('.proxy-domain-input');
+  const addDomainBtn = card.querySelector('.proxy-add-domain-btn');
   assert.ok(ytToggle);
   assert.ok(twToggle);
+  assert.ok(domainInput);
+  assert.ok(addDomainBtn);
 
   const badges = [...card.querySelectorAll('.smart-link-badge')].map(b => b.textContent);
   assert.deepStrictEqual(badges, ['YouTube Smart-Link', 'Twitch Split-Tunnel']);
@@ -320,10 +340,12 @@ test('Settings UI - restricts routing options strictly to Global, YouTube, and T
   assert.deepStrictEqual(lastSave.proxyConfigs[0].domains, [{ host: 'youtube.com', enabled: true }]);
   assert.match(card.querySelector('.proxy-status-text').textContent, /^ROUTING YOUTUBE/);
 
-  // Enable Twitch too
-  twToggle.checked = true;
-  twToggle.dispatchEvent(new page.window.Event('change', { bubbles: true }));
+  // Typing twitch.tv into Custom addresses activates the Twitch toggle instead of creating a duplicate chip
+  domainInput.value = 'https://twitch.tv/directory';
+  addDomainBtn.click();
   await flushUi();
+  assert.strictEqual(card.querySelector('.route-toggle--twitch').checked, true);
+  assert.strictEqual(card.querySelectorAll('.custom-domain-chip').length, 0);
   lastSave = page.messages.findLast(m => m.type === 'PROXY_CONFIG_SET');
   assert.deepStrictEqual(lastSave.proxyConfigs[0].domains, [
     { host: 'youtube.com', enabled: true },
@@ -331,14 +353,50 @@ test('Settings UI - restricts routing options strictly to Global, YouTube, and T
   ]);
   assert.match(card.querySelector('.proxy-status-text').textContent, /^ROUTING YOUTUBE & TWITCH/);
 
-  // Rollback on save failure
-  failSave = true;
-  ytToggle.checked = false;
-  ytToggle.dispatchEvent(new page.window.Event('change', { bubbles: true }));
+  // Add a custom address (URL normalized to hostname) and verify NO Smart-Link badge is added to it
+  domainInput.value = 'https://custom.example.org:8443/watch?v=1';
+  addDomainBtn.click();
   await flushUi();
-  assert.strictEqual(ytToggle.checked, true);
+  lastSave = page.messages.findLast(m => m.type === 'PROXY_CONFIG_SET');
+  assert.deepStrictEqual(lastSave.proxyConfigs[0].domains, [
+    { host: 'youtube.com', enabled: true },
+    { host: 'twitch.tv', enabled: true },
+    { host: 'custom.example.org', enabled: true }
+  ]);
+  assert.deepStrictEqual([...card.querySelectorAll('.custom-domain-host')].map(n => n.textContent), ['custom.example.org']);
+  assert.strictEqual(card.querySelectorAll('.smart-link-badge').length, 2);
+  assert.match(card.querySelector('.proxy-status-text').textContent, /^ROUTING YOUTUBE, TWITCH \+ 1 CUSTOM/);
+
+  // Toggling YouTube OFF preserves custom addresses!
+  const ytToggleAfter = card.querySelector('.route-toggle--youtube');
+  ytToggleAfter.checked = false;
+  ytToggleAfter.dispatchEvent(new page.window.Event('change', { bubbles: true }));
+  await flushUi();
+  lastSave = page.messages.findLast(m => m.type === 'PROXY_CONFIG_SET');
+  assert.deepStrictEqual(lastSave.proxyConfigs[0].domains, [
+    { host: 'twitch.tv', enabled: true },
+    { host: 'custom.example.org', enabled: true }
+  ]);
+
+  // Duplicate custom domain is rejected on client
+  domainInput.value = 'custom.example.org';
+  const beforeDupCount = page.messages.length;
+  addDomainBtn.click();
+  await flushUi();
+  assert.strictEqual(page.messages.length, beforeDupCount);
+  assert.match(card.querySelector('.proxy-error').textContent, /already added/i);
+
+  // Removing custom address rolls back on save failure, then succeeds when healthy
+  failSave = true;
+  card.querySelector('.custom-domain-remove-btn').click();
+  await flushUi();
+  assert.strictEqual(card.querySelectorAll('.custom-domain-chip').length, 1);
   assert.match(card.querySelector('.proxy-error').textContent, /Simulated save error/);
   failSave = false;
+
+  card.querySelector('.custom-domain-remove-btn').click();
+  await flushUi();
+  assert.strictEqual(card.querySelectorAll('.custom-domain-chip').length, 0);
 
   // New proxy defaults to HTTPS and normalizes inline host:port on save
   page.document.getElementById('addProxyBtn').click();
@@ -724,6 +782,34 @@ test('Popup UI - quick YouTube/Twitch pills, rollback on failure, Global hiding,
   await flushUi();
   assert.strictEqual(card.querySelector('.popup-route-bar').classList.contains('is-hidden'), true);
   assert.strictEqual(card.querySelector('.global-active-note').classList.contains('is-hidden'), false);
+
+  // Popup preserves custom domains when toggling YouTube/Twitch pills and displays +N custom badge
+  const customPopup = createUiPage('popup', {
+    proxies: [{
+      id: 9,
+      name: 'Hybrid Node',
+      host: 'hybrid.example.com',
+      port: 8443,
+      type: 'HTTPS',
+      accepted: true,
+      enabled: true,
+      hasCredentials: false,
+      domains: [{ host: 'custom.example.org', enabled: true }]
+    }]
+  });
+  await customPopup.boot();
+  const hybridCard = customPopup.document.querySelector('.proxy-card');
+  assert.strictEqual(hybridCard.querySelector('.popup-custom-badge').textContent, '+1 custom');
+  assert.strictEqual(hybridCard.querySelector('.proxy-status-text').textContent, 'ROUTING 1 DOMAIN (203.0.113.99)');
+
+  hybridCard.querySelector('.pill-btn--youtube').click();
+  await flushUi();
+  const hybridSave = customPopup.messages.findLast(m => m.type === 'PROXY_CONFIG_SET');
+  assert.deepStrictEqual(hybridSave.proxyConfigs[0].domains, [
+    { host: 'youtube.com', enabled: true },
+    { host: 'custom.example.org', enabled: true }
+  ]);
+  assert.strictEqual(hybridCard.querySelector('.proxy-status-text').textContent, 'ROUTING YOUTUBE + 1 CUSTOM (203.0.113.99)');
 });
 
 test('UI async stability - stale test results are discarded, route precedence is highlighted, and external storage changes sync', async () => {
@@ -1001,4 +1087,170 @@ test('UI bug regressions - visible active errors, unstuck Testing button, Clear 
   await flushUi();
   assert.strictEqual(textCalled, false);
   assert.match(globalPrecedencePage.document.getElementById('backupFeedback').textContent, /too large/i);
+});
+
+test('Settings & Popup UI - Global Auth setup, toggle, clear, password safety, and proxy badge propagation', async () => {
+  let failGlobalAuth = false;
+  const page = createUiPage('settings', {
+    config: {
+      enabled: true,
+      globalProxyEnabled: false,
+      globalProxyId: null,
+      chromeServiceProxyBypass: true,
+      webRtcLeakProtection: 'auto',
+      globalAuthEnabled: false,
+      hasGlobalAuth: false
+    },
+    proxies: [
+      {
+        id: 1,
+        name: 'Shared HTTPS Node',
+        host: 'shared.example.com',
+        port: 8443,
+        type: 'HTTPS',
+        accepted: true,
+        enabled: true,
+        hasCredentials: false,
+        domains: [{ host: 'youtube.com', enabled: true }]
+      },
+      {
+        id: 2,
+        name: 'Override HTTP Node',
+        host: 'override.example.com',
+        port: 8080,
+        type: 'PROXY',
+        accepted: true,
+        enabled: true,
+        hasCredentials: true,
+        domains: [{ host: 'twitch.tv', enabled: true }]
+      },
+      {
+        id: 3,
+        name: 'SOCKS Node',
+        host: 'socks.example.com',
+        port: 1080,
+        type: 'SOCKS5',
+        accepted: true,
+        enabled: true,
+        hasCredentials: false,
+        domains: []
+      }
+    ],
+    onMessage: msg => {
+      if (msg.type === 'CONFIG_SET' && msg.globalAuth && failGlobalAuth) {
+        return { ok: false, error: 'Global auth save rejected' };
+      }
+    }
+  });
+  await page.boot();
+
+  const toggle = page.document.getElementById('globalAuthToggle');
+  const form = page.document.getElementById('globalAuthForm');
+  const userInput = page.document.getElementById('globalAuthUser');
+  const passInput = page.document.getElementById('globalAuthPass');
+  const badge = page.document.getElementById('globalAuthBadge');
+  const errorBox = page.document.getElementById('globalAuthError');
+  const editBtn = page.document.getElementById('editGlobalAuthBtn');
+  const clearBtn = page.document.getElementById('clearGlobalAuthBtn');
+
+  assert.strictEqual(toggle.checked, false);
+  assert.strictEqual(form.classList.contains('is-hidden'), true);
+  assert.strictEqual(badge.classList.contains('is-hidden'), true);
+
+  // Turning toggle ON without saved credentials opens the form without sending CONFIG_SET
+  const configCallsBeforeOpen = page.messages.filter(m => m.type === 'CONFIG_SET').length;
+  toggle.checked = true;
+  toggle.dispatchEvent(new page.window.Event('change', { bubbles: true }));
+  await flushUi();
+  assert.strictEqual(form.classList.contains('is-hidden'), false);
+  assert.strictEqual(page.messages.filter(m => m.type === 'CONFIG_SET').length, configCallsBeforeOpen);
+
+  // Submitting missing password fails client-side validation
+  userInput.value = 'globaluser';
+  passInput.value = '';
+  form.dispatchEvent(new page.window.Event('submit', { bubbles: true, cancelable: true }));
+  await flushUi();
+  assert.strictEqual(errorBox.classList.contains('is-hidden'), false);
+  assert.match(errorBox.textContent, /username and password/i);
+  assert.strictEqual(page.messages.filter(m => m.type === 'CONFIG_SET').length, configCallsBeforeOpen);
+
+  // Saving valid credentials updates state, clears inputs, and marks eligible HTTP/HTTPS proxies as Global auth
+  passInput.value = 'globalpass';
+  form.dispatchEvent(new page.window.Event('submit', { bubbles: true, cancelable: true }));
+  await flushUi();
+
+  const saveMsg = page.messages.findLast(m => m.type === 'CONFIG_SET');
+  assert.deepStrictEqual(saveMsg.globalAuth, {
+    action: 'replace',
+    enabled: true,
+    username: 'globaluser',
+    password: 'globalpass'
+  });
+  assert.strictEqual(userInput.value, '');
+  assert.strictEqual(passInput.value, '');
+  assert.strictEqual(passInput.placeholder, 'Password saved');
+  assert.strictEqual(form.classList.contains('is-hidden'), true);
+  assert.strictEqual(badge.textContent, 'Active');
+  assert.strictEqual(editBtn.classList.contains('is-hidden'), false);
+  assert.strictEqual(clearBtn.classList.contains('is-hidden'), false);
+
+  const cards = page.document.querySelectorAll('.proxy-card');
+  // Proxy 1 (HTTPS, no own creds) -> Global auth
+  assert.strictEqual(cards[0].querySelector('.proxy-auth-badge').textContent, 'Global auth');
+  assert.strictEqual(cards[0].querySelector('.proxy-auth-badge').classList.contains('is-hidden'), false);
+  assert.match(cards[0].querySelector('.proxy-credential-help').textContent, /Using Global Auth/i);
+  // Proxy 2 (HTTP, own creds) -> Auth saved (per-proxy takes priority)
+  assert.strictEqual(cards[1].querySelector('.proxy-auth-badge').textContent, 'Auth saved');
+  // Proxy 3 (SOCKS5) -> no auth badge
+  assert.strictEqual(cards[2].querySelector('.proxy-auth-badge').classList.contains('is-hidden'), true);
+
+  // Toggling OFF sends preserve + enabled: false and updates badges without losing saved credentials
+  toggle.checked = false;
+  toggle.dispatchEvent(new page.window.Event('change', { bubbles: true }));
+  await flushUi();
+  const pauseMsg = page.messages.findLast(m => m.type === 'CONFIG_SET');
+  assert.deepStrictEqual(pauseMsg.globalAuth, { action: 'preserve', enabled: false });
+  assert.strictEqual(badge.textContent, 'Saved · off');
+  assert.strictEqual(cards[0].querySelector('.proxy-auth-badge').classList.contains('is-hidden'), true);
+
+  // Failed toggle rolls back cleanly
+  failGlobalAuth = true;
+  toggle.checked = true;
+  toggle.dispatchEvent(new page.window.Event('change', { bubbles: true }));
+  await flushUi();
+  assert.strictEqual(toggle.checked, false);
+  assert.match(errorBox.textContent, /Global auth save rejected/);
+  failGlobalAuth = false;
+
+  // Clearing global auth sends action: 'clear' and resets controls
+  clearBtn.click();
+  await flushUi();
+  const clearMsg = page.messages.findLast(m => m.type === 'CONFIG_SET');
+  assert.deepStrictEqual(clearMsg.globalAuth, { action: 'clear' });
+  assert.strictEqual(toggle.checked, false);
+  assert.strictEqual(badge.classList.contains('is-hidden'), true);
+  assert.strictEqual(passInput.placeholder, '');
+
+  // Popup displays "global auth" for HTTP/HTTPS proxies without own credentials, "auth saved" for overrides, "no auth" for SOCKS
+  const popup = createUiPage('popup', {
+    config: {
+      enabled: true,
+      globalProxyEnabled: false,
+      globalProxyId: null,
+      chromeServiceProxyBypass: true,
+      webRtcLeakProtection: 'auto',
+      globalAuthEnabled: true,
+      hasGlobalAuth: true
+    },
+    proxies: [
+      { id: 1, name: 'Shared', host: 'shared.example.com', port: 8443, type: 'HTTPS', accepted: true, enabled: true, hasCredentials: false, domains: [{ host: 'youtube.com', enabled: true }] },
+      { id: 2, name: 'Override', host: 'override.example.com', port: 8080, type: 'PROXY', accepted: true, enabled: true, hasCredentials: true, domains: [{ host: 'twitch.tv', enabled: true }] },
+      { id: 3, name: 'Socks', host: 'socks.example.com', port: 1080, type: 'SOCKS5', accepted: true, enabled: true, hasCredentials: false, domains: [] }
+    ]
+  });
+  await popup.boot();
+  const popupMetas = [...popup.document.querySelectorAll('.proxy-meta')].map(n => n.textContent);
+  assert.match(popupMetas[0], /^HTTPS · global auth · YouTube$/);
+  assert.match(popupMetas[1], /^HTTP · auth saved · Twitch$/);
+  assert.match(popupMetas[2], /^SOCKS5 · no auth · No routes$/);
 });

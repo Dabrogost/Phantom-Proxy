@@ -11,7 +11,10 @@
     clearEl,
     setHidden,
     formatProtocolLabel,
+    usesGlobalAuth,
     getEnabledServiceIds,
+    getCustomDomains,
+    rebuildProxyDomains,
     routeSummary,
     formatProxyStatusLine,
     setStatusDotState,
@@ -111,6 +114,7 @@
     let globalBtn = null;
     let enabledToggle = null;
     let routeBar = null;
+    let customBadge = null;
     let globalNote = null;
     const serviceButtons = new Map();
     let testSerial = 0;
@@ -120,7 +124,10 @@
 
     const updateMetaText = () => {
       const currentlyEnabled = enabledToggle ? enabledToggle.checked : pc.enabled !== false;
-      meta.textContent = `${formatProtocolLabel(pc.type)} · ${pc.hasCredentials ? 'auth saved' : 'no auth'} · ${routeSummary(pc, isGlobalNow(), currentlyEnabled, isMasterEnabled())}`;
+      const authLabel = pc.hasCredentials
+        ? 'auth saved'
+        : (usesGlobalAuth(pc, configState) ? 'global auth' : 'no auth');
+      meta.textContent = `${formatProtocolLabel(pc.type)} · ${authLabel} · ${routeSummary(pc, isGlobalNow(), currentlyEnabled, isMasterEnabled())}`;
     };
 
     const syncServicePills = () => {
@@ -132,6 +139,18 @@
         const active = enabledServices[service.id];
         btn.classList.toggle('is-active', active);
         btn.setAttribute('aria-pressed', String(active));
+      }
+      if (customBadge) {
+        const custom = getCustomDomains(pc);
+        if (custom.length > 0) {
+          customBadge.textContent = `+${custom.length} custom`;
+          customBadge.title = `Custom addresses (no auto-expansion): ${custom.map(d => d.host).join(', ')}`;
+          setHidden(customBadge, false);
+        } else {
+          customBadge.textContent = '';
+          customBadge.title = '';
+          setHidden(customBadge, true);
+        }
       }
       setHidden(routeBar, globalActive);
       setHidden(globalNote, !globalActive);
@@ -249,9 +268,7 @@
           const services = getEnabledServiceIds(pc);
           const nextState = !services[service.id];
           services[service.id] = nextState;
-          pc.domains = ROUTE_SERVICES
-            .filter(s => services[s.id])
-            .map(s => ({ host: s.host, enabled: true }));
+          pc.domains = rebuildProxyDomains(services, getCustomDomains(pc));
 
           pillBusy = true;
           pill.setAttribute('aria-busy', 'true');
@@ -272,6 +289,7 @@
         });
         serviceButtons.set(service.id, pill);
       }
+      customBadge = el(routeBar, 'span', 'badge badge--custom popup-custom-badge is-hidden');
 
       globalNote = el(card, 'div', 'global-active-note is-hidden', 'Global fallback active — routing all unmatched traffic.');
       syncServicePills();
@@ -424,7 +442,7 @@
     if (!storageSyncAttached && typeof chrome !== 'undefined' && chrome.storage?.onChanged?.addListener) {
       storageSyncAttached = true;
       chrome.storage.onChanged.addListener((changes, area) => {
-        if (area !== 'local' || (!changes.config && !changes.proxyConfigs)) return;
+        if (area !== 'local' || (!changes.config && !changes.proxyConfigs && !changes.globalProxyAuth)) return;
         if (inFlightLocalMutations > 0 || Date.now() < suppressStorageSyncUntil) return;
         loadPopup();
       });

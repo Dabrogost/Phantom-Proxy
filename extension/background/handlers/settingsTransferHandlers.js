@@ -14,7 +14,8 @@ const SETTINGS_IMPORT_SCHEMA = 'phantom-proxy-settings';
 const SETTINGS_IMPORT_VERSION = 1;
 const SETTINGS_IMPORT_SNAPSHOT_KEYS = Object.freeze([
   'config',
-  'proxyConfigs'
+  'proxyConfigs',
+  'globalProxyAuth'
 ]);
 
 function exportProxyConfig(pc) {
@@ -166,7 +167,7 @@ async function restoreSettingsImportSnapshot(snapshot) {
   const restoreValues = {};
   const removeKeys = [];
   for (const key of SETTINGS_IMPORT_SNAPSHOT_KEYS) {
-    if (Object.prototype.hasOwnProperty.call(snapshot, key)) restoreValues[key] = snapshot[key];
+    if (Object.prototype.hasOwnProperty.call(snapshot, key) && snapshot[key] !== undefined) restoreValues[key] = snapshot[key];
     else removeKeys.push(key);
   }
 
@@ -274,6 +275,7 @@ async function performConfigImport(msg) {
 
   try {
     await chrome.storage.local.set(stagedStorage);
+    await chrome.storage.local.remove('globalProxyAuth');
   } catch (error) {
     return settingsImportFailure('commit', 'storage-commit', error, snapshot);
   }

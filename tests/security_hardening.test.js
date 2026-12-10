@@ -362,7 +362,7 @@ test('Security Hardening - settings export omits credentials and import validate
   assert.strictEqual('authCipher' in h.storage.proxyConfigs[0], false);
 });
 
-test('Security Hardening - rejects unsupported non-YouTube/non-Twitch domains before touching storage', async () => {
+test('Security Hardening - validates custom routing domains strictly and rejects malformed hosts before touching storage', async () => {
   const h = loadHandlers({
     storage: {
       config: {
@@ -386,7 +386,7 @@ test('Security Hardening - rejects unsupported non-YouTube/non-Twitch domains be
   });
 
   const beforeSets = h.getSetCalls();
-  for (const badHost of ['example.com', 'netflix.com', 'amazon.com', 'spotify.com', 'youtu.be']) {
+  for (const badHost of ['', 'bad host!!', 'bad..example.com', '-leading.example.com', '999.999.999.999', 'evil.com:8080']) {
     const res = await h.handleProxyConfigSet({
       proxyConfigs: [{
         id: 1,
@@ -400,7 +400,7 @@ test('Security Hardening - rejects unsupported non-YouTube/non-Twitch domains be
       }]
     });
     assert.strictEqual(res.ok, false, `${badHost} must be rejected`);
-    assert.match(res.error, /only youtube\.com and twitch\.tv/i);
+    assert.match(res.error, /invalid routing domain/i);
 
     const importRes = await h.handleConfigImport({
       settings: {
@@ -421,9 +421,20 @@ test('Security Hardening - rejects unsupported non-YouTube/non-Twitch domains be
     });
     assert.strictEqual(importRes.ok, false, `${badHost} import must be rejected`);
   }
+
+  // Enforces per-proxy custom domain cap (200)
+  const overDomainCap = Array.from({ length: 201 }, (_, i) => ({ host: `d${i}.example.com`, enabled: true }));
+  const overCapRes = await h.handleProxyConfigSet({
+    proxyConfigs: [{
+      id: 1, name: 'Keep Me', host: 'proxy.example.com', port: 8080, type: 'PROXY', accepted: true, enabled: true,
+      domains: overDomainCap
+    }]
+  });
+  assert.strictEqual(overCapRes.ok, false);
+  assert.match(overCapRes.error, /domain limit is 200/i);
   assert.strictEqual(h.getSetCalls(), beforeSets);
 
-  // Accepts youtube.com and twitch.tv (deduplicated)
+  // Accepts youtube.com, twitch.tv, and valid custom domains/IPv4s (deduplicated)
   const validRes = await h.handleProxyConfigSet({
     proxyConfigs: [{
       id: 1,
@@ -436,6 +447,8 @@ test('Security Hardening - rejects unsupported non-YouTube/non-Twitch domains be
       domains: [
         { host: 'youtube.com', enabled: true },
         { host: 'twitch.tv', enabled: true },
+        { host: 'https://Example.COM/path', enabled: true },
+        { host: '192.168.1.50', enabled: true },
         { host: 'youtube.com', enabled: true }
       ]
     }]
@@ -443,7 +456,9 @@ test('Security Hardening - rejects unsupported non-YouTube/non-Twitch domains be
   assert.strictEqual(validRes.ok, true);
   assert.deepStrictEqual(JSON.parse(JSON.stringify(h.storage.proxyConfigs[0].domains)), [
     { host: 'youtube.com', enabled: true },
-    { host: 'twitch.tv', enabled: true }
+    { host: 'twitch.tv', enabled: true },
+    { host: 'example.com', enabled: true },
+    { host: '192.168.1.50', enabled: true }
   ]);
 
   // Omitting type defaults stored protocol to HTTPS
@@ -496,7 +511,9 @@ test('Security Hardening - deep pass regressions (duplicate IDs, 100-cap, SOCKS 
     globalProxyEnabled: false,
     globalProxyId: null,
     chromeServiceProxyBypass: true,
-    webRtcLeakProtection: 'auto'
+    webRtcLeakProtection: 'auto',
+    globalAuthEnabled: false,
+    hasGlobalAuth: false
   });
 
   // handleProxyConfigGet & handleConfigExport tolerate corrupt storage entries without crashing
@@ -587,4 +604,135 @@ test('Security Hardening - deep pass regressions (duplicate IDs, 100-cap, SOCKS 
   assert.deepStrictEqual(JSON.parse(JSON.stringify(await decryptAuth(e2.iv, e2.ciphertext))), { username: 'u2', password: 'p2' });
   assert.strictEqual(await decryptAuth('bad-iv', [1, 2, 3]), null);
   assert.strictEqual(await decryptAuth([1, 2, 3], [4, 5, 6]), null);
+});
+
+test('Security Hardening - global proxy auth lifecycle, export omission, and import clear/rollback', async () => {
+  let failNextProxySync = false;
+  const h = loadHandlers({
+    syncProxyState: async () => {
+      if (failNextProxySync) {
+        failNextProxySync = false;
+        return {
+          requested: { active: true },
+          effective: { active: false },
+          controlledByThisExtension: false,
+          mode: 'fixed_servers',
+          error: 'Simulated proxy conflict',
+          conflict: true
+        };
+      }
+      return {
+        requested: { active: false },
+        effective: { active: false },
+        controlledByThisExtension: false,
+        mode: 'system',
+        error: null,
+        conflict: false
+      };
+    }
+  });
+
+  // Cannot enable global auth before credentials are saved
+  const beforeSets = h.getSetCalls();
+  const enableWithoutCreds = await h.handleConfigSet({
+    globalAuth: { action: 'preserve', enabled: true }
+  });
+  assert.strictEqual(enableWithoutCreds.ok, false);
+  assert.match(enableWithoutCreds.error, /save global credentials/i);
+  assert.strictEqual(h.getSetCalls(), beforeSets);
+
+  // Incomplete or oversized credentials rejected before touching storage
+  const incomplete = await h.handleConfigSet({
+    globalAuth: { action: 'replace', enabled: true, username: 'shared', password: '' }
+  });
+  assert.strictEqual(incomplete.ok, false);
+  assert.strictEqual(h.getSetCalls(), beforeSets);
+
+  const oversized = await h.handleConfigSet({
+    globalAuth: { action: 'replace', enabled: true, username: 'u'.repeat(257), password: 'secret' }
+  });
+  assert.strictEqual(oversized.ok, false);
+  assert.strictEqual(h.getSetCalls(), beforeSets);
+
+  // Replace encrypts credentials and exposes only boolean flags via handleConfigGet
+  const saveRes = await h.handleConfigSet({
+    globalAuth: { action: 'replace', enabled: true, username: 'shared-user', password: 'shared-password' }
+  });
+  assert.strictEqual(saveRes.ok, true);
+  assert.strictEqual(saveRes.hasGlobalAuth, true);
+  assert.strictEqual(saveRes.globalAuthEnabled, true);
+  assert.ok(Array.isArray(h.storage.globalProxyAuth.authIv));
+  assert.ok(Array.isArray(h.storage.globalProxyAuth.authCipher));
+  assert.strictEqual(h.storage.globalProxyAuth.enabled, true);
+
+  const visibleCfg = await h.handleConfigGet();
+  assert.strictEqual(visibleCfg.hasGlobalAuth, true);
+  assert.strictEqual(visibleCfg.globalAuthEnabled, true);
+  assert.strictEqual('authIv' in visibleCfg, false);
+  assert.strictEqual('authCipher' in visibleCfg, false);
+  assert.strictEqual('username' in visibleCfg, false);
+  assert.strictEqual('password' in visibleCfg, false);
+
+  // Preserve toggles enabled off/on without touching encrypted payload
+  const savedIv = structuredClone(h.storage.globalProxyAuth.authIv);
+  const pauseRes = await h.handleConfigSet({
+    globalAuth: { action: 'preserve', enabled: false }
+  });
+  assert.strictEqual(pauseRes.ok, true);
+  assert.strictEqual(pauseRes.hasGlobalAuth, true);
+  assert.strictEqual(pauseRes.globalAuthEnabled, false);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(h.storage.globalProxyAuth.authIv)), savedIv);
+
+  const resumeRes = await h.handleConfigSet({
+    globalAuth: { action: 'preserve', enabled: true }
+  });
+  assert.strictEqual(resumeRes.ok, true);
+  assert.strictEqual(resumeRes.globalAuthEnabled, true);
+
+  // Export omits global auth completely
+  const exported = await h.handleConfigExport();
+  const serializedExport = JSON.stringify(exported);
+  assert.doesNotMatch(serializedExport, /globalProxyAuth|authIv|authCipher|shared-user|shared-password|globalAuthEnabled|hasGlobalAuth/);
+
+  // Failed import rolls back globalProxyAuth intact
+  failNextProxySync = true;
+  const failedImport = await h.handleConfigImport({
+    settings: {
+      schema: 'phantom-proxy-settings',
+      version: 1,
+      config: { enabled: true, globalProxyEnabled: false, globalProxyId: null, chromeServiceProxyBypass: true, webRtcLeakProtection: 'auto' },
+      proxyConfigs: []
+    }
+  });
+  assert.strictEqual(failedImport.ok, false);
+  assert.strictEqual(failedImport.rollback.succeeded, true);
+  assert.strictEqual(h.storage.globalProxyAuth.enabled, true);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(h.storage.globalProxyAuth.authIv)), savedIv);
+
+  // Successful import clears globalProxyAuth
+  failNextProxySync = false;
+  const okImport = await h.handleConfigImport({
+    settings: {
+      schema: 'phantom-proxy-settings',
+      version: 1,
+      config: { enabled: true, globalProxyEnabled: false, globalProxyId: null, chromeServiceProxyBypass: true, webRtcLeakProtection: 'auto' },
+      proxyConfigs: []
+    }
+  });
+  assert.strictEqual(okImport.ok, true);
+  assert.strictEqual(h.storage.globalProxyAuth, undefined);
+  const afterImportCfg = await h.handleConfigGet();
+  assert.strictEqual(afterImportCfg.hasGlobalAuth, false);
+  assert.strictEqual(afterImportCfg.globalAuthEnabled, false);
+
+  // Re-save then clear removes globalProxyAuth cleanly
+  await h.handleConfigSet({
+    globalAuth: { action: 'replace', enabled: true, username: 'u2', password: 'p2' }
+  });
+  assert.ok(h.storage.globalProxyAuth);
+  const clearRes = await h.handleConfigSet({ globalAuth: { action: 'clear' } });
+  assert.strictEqual(clearRes.ok, true);
+  assert.strictEqual(clearRes.hasGlobalAuth, false);
+  assert.strictEqual(clearRes.globalAuthEnabled, false);
+  assert.strictEqual(h.storage.globalProxyAuth, undefined);
 });

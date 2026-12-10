@@ -14,6 +14,7 @@ const proxyJsCode = fs.readFileSync(path.join(__dirname, '..', 'extension', 'bac
 function createProxySandbox({
   proxyConfigs = [],
   config = {},
+  globalProxyAuth = null,
   readStartupStorage = false,
   startupProxyConfigs,
   startupStoragePromise = null,
@@ -45,6 +46,7 @@ function createProxySandbox({
   const storage = {
     proxyConfigs,
     config,
+    ...(globalProxyAuth !== null ? { globalProxyAuth } : {})
   };
   const proxySetting = {
     levelOfControl: proxyLevelOfControl,
@@ -256,7 +258,7 @@ test('Proxy PAC hardening', async (t) => {
     assert.doesNotMatch(pac, /undefined|\[object Object\]/);
   });
 
-  await t.test('ignores unsupported domains and filters non-YouTube/non-Twitch hosts before PAC routing', async () => {
+  await t.test('routes valid custom domains and IPv4s directly without auto-link expansion while filtering malformed hosts', async () => {
     const harness = createProxySandbox({ config: { chromeServiceProxyBypass: false } });
 
     await harness.syncProxyState([
@@ -267,23 +269,33 @@ test('Proxy PAC hardening', async (t) => {
           { host: 'example.com', enabled: true },
           { host: 'netflix.com', enabled: true },
           { host: 'amazon.com', enabled: true },
-          { host: 'primevideo.com', enabled: true },
-          { host: 'disneyplus.com', enabled: true },
-          { host: 'hulu.com', enabled: true },
-          { host: 'max.com', enabled: true },
           { host: 'spotify.com', enabled: true },
+          { host: '192.168.1.50', enabled: true },
           { host: 'bad..example.com', enabled: true },
-          { host: 'bad"quote.example.com', enabled: true }
+          { host: 'bad"quote.example.com', enabled: true },
+          { host: '999.999.999.999', enabled: true }
         ]
       })
     ]);
 
     const pac = pacData(harness);
-    assert.match(pac, /youtube\.com/);
-    assert.doesNotMatch(
-      pac,
-      /example\.com|netflix|amazon|primevideo|disneyplus|hulu|max\.com|spotify|bad\.\.|bad"quote/
-    );
+    // YouTube expands via Smart-Link
+    assert.strictEqual(evaluatePac(pac, 'www.youtube.com'), 'PROXY node.internal.test:8080');
+    assert.strictEqual(evaluatePac(pac, 'rr1.googlevideo.com'), 'PROXY node.internal.test:8080');
+
+    // Valid custom domains & IPv4 route directly WITHOUT Smart-Link auto-expansion
+    assert.strictEqual(evaluatePac(pac, 'example.com'), 'PROXY node.internal.test:8080');
+    assert.strictEqual(evaluatePac(pac, 'sub.example.com'), 'PROXY node.internal.test:8080');
+    assert.strictEqual(evaluatePac(pac, 'www.netflix.com'), 'PROXY node.internal.test:8080');
+    assert.strictEqual(evaluatePac(pac, '192.168.1.50'), 'PROXY node.internal.test:8080');
+    assert.strictEqual(evaluatePac(pac, 'sub.192.168.1.50'), 'DIRECT');
+    // No auto-link expansion for Netflix/Amazon/Spotify CDN domains
+    assert.strictEqual(evaluatePac(pac, 'ipv4-c001.nflxvideo.net'), 'DIRECT');
+    assert.strictEqual(evaluatePac(pac, 'd123.pv-cdn.net'), 'DIRECT');
+    assert.strictEqual(evaluatePac(pac, 'audio.scdn.co'), 'DIRECT');
+
+    // Malformed domains never enter PAC
+    assert.doesNotMatch(pac, /bad\.\.|bad"quote|999\.999\.999\.999/);
   });
 
   await t.test('expands YouTube smart-link routing to playback and API hosts', async () => {
@@ -1412,6 +1424,115 @@ test('Proxy auth matching hardening', async (t) => {
         challenger: { host: 'albania.proxy.example', port: 8443 }
       })), { cancel: true }, url);
     }
+  });
+
+  await t.test('global auth falls back for HTTP/HTTPS proxies without own credentials, respects per-proxy priority, and never leaks to SOCKS or disabled/unrouted targets', async () => {
+    const harness = createProxySandbox({
+      globalProxyAuth: { enabled: true, authIv: 'g-iv', authCipher: 'g-cipher' },
+      proxyConfigs: [
+        baseProxy({ id: 1, type: 'HTTPS', host: 'shared.example.com', port: 8443, domains: [{ host: 'youtube.com', enabled: true }] }),
+        baseProxy({ id: 2, type: 'PROXY', host: 'custom.example.com', port: 8080, authIv: 'p-iv', authCipher: 'p-cipher', domains: [{ host: 'example.org', enabled: true }] }),
+        baseProxy({ id: 3, type: 'SOCKS5', host: 'socks.example.com', port: 1080, domains: [{ host: 'socks.test', enabled: true }] })
+      ]
+    });
+    await activateStoredRoutes(harness);
+
+    // HTTP/HTTPS proxy without own credentials uses global auth
+    assert.deepStrictEqual(plain(await invokeAuth(harness, {
+      isProxy: true,
+      requestId: 'global-fallback-1',
+      url: 'https://www.youtube.com/watch?v=1',
+      challenger: { host: 'shared.example.com', port: 8443 }
+    })), {
+      authCredentials: { username: 'user:g-iv', password: 'pass:g-cipher' }
+    });
+
+    // Per-proxy credentials take priority over global auth
+    assert.deepStrictEqual(plain(await invokeAuth(harness, {
+      isProxy: true,
+      requestId: 'per-proxy-priority-1',
+      url: 'https://example.org/page',
+      challenger: { host: 'custom.example.com', port: 8080 }
+    })), {
+      authCredentials: { username: 'user:p-iv', password: 'pass:p-cipher' }
+    });
+
+    // SOCKS5 proxy never receives global auth
+    assert.deepStrictEqual(plain(await invokeAuth(harness, {
+      isProxy: true,
+      requestId: 'global-socks-deny',
+      url: 'https://socks.test/',
+      challenger: { host: 'socks.example.com', port: 1080 }
+    })), { cancel: true });
+
+    // Wrong challenger host/port or unrouted URL never receives global auth
+    assert.deepStrictEqual(plain(await invokeAuth(harness, {
+      isProxy: true,
+      requestId: 'global-wrong-challenger',
+      url: 'https://www.youtube.com/watch?v=1',
+      challenger: { host: 'evil.example.com', port: 8443 }
+    })), { cancel: true });
+    assert.deepStrictEqual(plain(await invokeAuth(harness, {
+      isProxy: true,
+      requestId: 'global-unrouted',
+      url: 'https://unrouted.example.net/',
+      challenger: { host: 'shared.example.com', port: 8443 }
+    })), { cancel: true });
+
+    // Updating globalProxyAuth via storage.onChanged refreshes auth without re-writing PAC
+    const setCountBefore = harness.proxySetCalls.length;
+    harness.storage.globalProxyAuth = { enabled: false, authIv: 'g-iv', authCipher: 'g-cipher' };
+    await harness.storageChangeListener({
+      globalProxyAuth: {
+        oldValue: { enabled: true, authIv: 'g-iv', authCipher: 'g-cipher' },
+        newValue: { enabled: false, authIv: 'g-iv', authCipher: 'g-cipher' }
+      }
+    }, 'local');
+    await flushAsyncWork();
+    assert.strictEqual(harness.proxySetCalls.length, setCountBefore);
+
+    assert.deepStrictEqual(plain(await invokeAuth(harness, {
+      isProxy: true,
+      requestId: 'global-disabled-deny',
+      url: 'https://www.youtube.com/watch?v=1',
+      challenger: { host: 'shared.example.com', port: 8443 }
+    })), { cancel: true });
+  });
+
+  await t.test('proxy test uses global auth and invalidates cached success when global auth changes', async () => {
+    const proxy = baseProxy({ id: 1, type: 'HTTPS', host: 'shared-test.example.com', port: 8443, domains: [] });
+    let harness;
+    let duringTestAuth = null;
+    let fetchCount = 0;
+    harness = createProxySandbox({
+      proxyConfigs: [proxy],
+      globalProxyAuth: { enabled: true, authIv: 'gt-iv1', authCipher: 'gt-cipher1' },
+      fetchImpl: async url => {
+        fetchCount++;
+        duringTestAuth = await invokeAuth(harness, {
+          isProxy: true,
+          requestId: `global-test-auth-${fetchCount}`,
+          url,
+          challenger: { host: 'shared-test.example.com', port: 8443 }
+        });
+        return { ok: true, text: async () => `198.51.100.${10 + fetchCount}\n` };
+      }
+    });
+
+    const first = await harness.runProxyTest(proxy.id);
+    assert.strictEqual(first.ok, true);
+    assert.deepStrictEqual(plain(duringTestAuth), {
+      authCredentials: { username: 'user:gt-iv1', password: 'pass:gt-cipher1' }
+    });
+
+    // Changing global auth invalidates the test cache and uses the new credentials
+    harness.storage.globalProxyAuth = { enabled: true, authIv: 'gt-iv2', authCipher: 'gt-cipher2' };
+    const second = await harness.runProxyTest(proxy.id);
+    assert.strictEqual(second.ok, true);
+    assert.strictEqual(fetchCount, 2);
+    assert.deepStrictEqual(plain(duringTestAuth), {
+      authCredentials: { username: 'user:gt-iv2', password: 'pass:gt-cipher2' }
+    });
   });
 });
 

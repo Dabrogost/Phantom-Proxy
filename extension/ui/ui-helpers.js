@@ -64,6 +64,19 @@ const PhantomUI = (() => {
     return PROTOCOL_LABELS[upper] || 'HTTPS';
   }
 
+  function isHttpProxyType(type) {
+    const upper = typeof type === 'string' ? type.trim().toUpperCase() : '';
+    return upper === 'PROXY' || upper === 'HTTP' || upper === 'HTTPS';
+  }
+
+  function isGlobalAuthActive(configState) {
+    return !!(configState && configState.globalAuthEnabled === true && configState.hasGlobalAuth === true);
+  }
+
+  function usesGlobalAuth(pc, configState) {
+    return !!(pc && !pc.hasCredentials && isHttpProxyType(pc.type) && isGlobalAuthActive(configState));
+  }
+
   function formatControlLevel(level) {
     if (!level) return 'Unavailable';
     return CONTROL_LEVEL_LABELS[level] || String(level);
@@ -180,6 +193,60 @@ const PhantomUI = (() => {
     return { ok: true, host: cleanHost, port: String(parsedPort), inferredType };
   }
 
+  const SERVICE_HOSTS = new Set(['youtube.com', 'twitch.tv']);
+
+  function isValidHostnameOrIpv4(host) {
+    if (
+      !host ||
+      host.length > 253 ||
+      host.includes('..') ||
+      host.includes(':') ||
+      host.includes(' ') ||
+      host.includes('?') ||
+      host.includes('#') ||
+      !HOSTNAME_RE.test(host) ||
+      !host.split('.').every(label =>
+        label.length >= 1 &&
+        label.length <= 63 &&
+        /^[a-z0-9-]+$/i.test(label) &&
+        !label.startsWith('-') &&
+        !label.endsWith('-')
+      )
+    ) {
+      return false;
+    }
+    if (/^(?:\d+\.)*\d+$/.test(host)) return isValidIpv4(host);
+    return true;
+  }
+
+  function normalizeCustomDomainInput(rawInput) {
+    let host = String(rawInput || '').trim().toLowerCase();
+    if (!host) {
+      return { ok: false, error: 'Enter a domain or IPv4 address (for example, example.com or 1.2.3.4).' };
+    }
+    host = host.replace(/^[a-z][a-z0-9+\-.]*:\/\//i, '');
+    host = host.replace(/[/?#].*$/, '');
+    if (host.includes('@')) {
+      return { ok: false, error: 'Enter a domain or IPv4 address without credentials.' };
+    }
+    const lastColon = host.lastIndexOf(':');
+    if (lastColon > -1 && host.indexOf(':') === lastColon) {
+      const maybePort = host.slice(lastColon + 1).trim();
+      if (/^\d+$/.test(maybePort)) {
+        const parsedPort = Number.parseInt(maybePort, 10);
+        if (parsedPort >= 1 && parsedPort <= 65535) {
+          host = host.slice(0, lastColon).trim();
+        }
+      }
+    }
+    if (host.startsWith('*.')) host = host.slice(2);
+    host = host.replace(/\.$/, '');
+    if (!isValidHostnameOrIpv4(host)) {
+      return { ok: false, error: 'Enter a valid domain or IPv4 address (for example, example.com or 1.2.3.4).' };
+    }
+    return { ok: true, host };
+  }
+
   function getEnabledServiceIds(pc) {
     const domains = Array.isArray(pc?.domains) ? pc.domains : [];
     const hasEnabled = host => domains.some(d =>
@@ -193,15 +260,47 @@ const PhantomUI = (() => {
     };
   }
 
+  function getCustomDomains(pc) {
+    const domains = Array.isArray(pc?.domains) ? pc.domains : [];
+    const seen = new Set();
+    const out = [];
+    for (const d of domains) {
+      if (!d || d.enabled === false) continue;
+      const host = String(d.host || '').trim().toLowerCase();
+      if (!host || SERVICE_HOSTS.has(host) || seen.has(host)) continue;
+      seen.add(host);
+      out.push({ host, enabled: true });
+    }
+    return out;
+  }
+
+  function rebuildProxyDomains(services, customDomains = []) {
+    const out = ROUTE_SERVICES
+      .filter(s => services[s.id])
+      .map(s => ({ host: s.host, enabled: true }));
+    const seen = new Set(out.map(d => d.host));
+    for (const d of Array.isArray(customDomains) ? customDomains : []) {
+      const host = String(d?.host || '').trim().toLowerCase();
+      if (!host || seen.has(host) || d?.enabled === false) continue;
+      seen.add(host);
+      out.push({ host, enabled: true });
+    }
+    return out;
+  }
+
   function routeSummary(pc, isGlobal, isEnabled = true, masterEnabled = true) {
     if (!masterEnabled) return 'master paused';
     if (!isEnabled) return 'routing paused';
     if (isGlobal) return 'Global';
     const services = getEnabledServiceIds(pc);
-    if (services.youtube && services.twitch) return 'YouTube + Twitch';
-    if (services.youtube) return 'YouTube';
-    if (services.twitch) return 'Twitch';
-    return 'No routes';
+    const custom = getCustomDomains(pc);
+    const parts = [];
+    if (services.youtube) parts.push('YouTube');
+    if (services.twitch) parts.push('Twitch');
+    if (custom.length > 0) {
+      parts.push(parts.length === 0 && custom.length === 1 ? custom[0].host : `${custom.length} custom`);
+    }
+    return parts.length > 0 ? parts.join(' + ') : 'No routes';
   }
 
   function formatProxyStatusLine(pc, isGlobal, ip = '', masterEnabled = true) {
@@ -216,16 +315,30 @@ const PhantomUI = (() => {
       return { text: `GLOBAL PROXY ACTIVE${ipSuffix}`, state: 'online' };
     }
     const services = getEnabledServiceIds(pc);
-    if (services.youtube && services.twitch) {
-      return { text: `ROUTING YOUTUBE & TWITCH${ipSuffix}`, state: 'online' };
+    const custom = getCustomDomains(pc);
+    if (custom.length === 0) {
+      if (services.youtube && services.twitch) {
+        return { text: `ROUTING YOUTUBE & TWITCH${ipSuffix}`, state: 'online' };
+      }
+      if (services.youtube) {
+        return { text: `ROUTING YOUTUBE${ipSuffix}`, state: 'online' };
+      }
+      if (services.twitch) {
+        return { text: `ROUTING TWITCH${ipSuffix}`, state: 'online' };
+      }
+      return { text: `CONNECTED${ipSuffix}`, state: 'online' };
     }
-    if (services.youtube) {
-      return { text: `ROUTING YOUTUBE${ipSuffix}`, state: 'online' };
+
+    const serviceLabels = [];
+    if (services.youtube) serviceLabels.push('YOUTUBE');
+    if (services.twitch) serviceLabels.push('TWITCH');
+    if (serviceLabels.length > 0) {
+      return { text: `ROUTING ${serviceLabels.join(', ')} + ${custom.length} CUSTOM${ipSuffix}`, state: 'online' };
     }
-    if (services.twitch) {
-      return { text: `ROUTING TWITCH${ipSuffix}`, state: 'online' };
-    }
-    return { text: `CONNECTED${ipSuffix}`, state: 'online' };
+    return {
+      text: `ROUTING ${custom.length} ${custom.length === 1 ? 'DOMAIN' : 'DOMAINS'}${ipSuffix}`,
+      state: 'online'
+    };
   }
 
   function findRoutePrecedenceConflicts(proxyConfigs, targetPc, isGlobal, activeGlobalProxyId = null) {
@@ -233,7 +346,8 @@ const PhantomUI = (() => {
       return [];
     }
     const targetServices = getEnabledServiceIds(targetPc);
-    if (!targetServices.youtube && !targetServices.twitch) return [];
+    const targetCustom = getCustomDomains(targetPc);
+    if (!targetServices.youtube && !targetServices.twitch && targetCustom.length === 0) return [];
 
     const conflicts = [];
     for (const service of ROUTE_SERVICES) {
@@ -249,6 +363,25 @@ const PhantomUI = (() => {
           conflicts.push({
             serviceId: service.id,
             serviceLabel: service.label,
+            winnerName: candidate.name || `Proxy ${i + 1}`
+          });
+          break;
+        }
+      }
+    }
+
+    for (const customEntry of targetCustom) {
+      for (let i = 0; i < proxyConfigs.length; i++) {
+        const candidate = proxyConfigs[i];
+        if (!candidate) continue;
+        if (candidate.id === targetPc.id) break;
+        if (!candidate.accepted || candidate.enabled === false) continue;
+        if (activeGlobalProxyId != null && candidate.id === activeGlobalProxyId) continue;
+        const candidateCustom = getCustomDomains(candidate);
+        if (candidateCustom.some(c => c.host === customEntry.host)) {
+          conflicts.push({
+            serviceId: customEntry.host,
+            serviceLabel: customEntry.host,
             winnerName: candidate.name || `Proxy ${i + 1}`
           });
           break;
@@ -276,10 +409,15 @@ const PhantomUI = (() => {
       .map(pc => {
         const credential = credentialById.get(pc.id) || {};
         const action = credential.action || pc.credentialAction || 'preserve';
-        const allowedHosts = new Set(['youtube.com', 'twitch.tv']);
-        const filteredDomains = (Array.isArray(pc.domains) ? pc.domains : [])
-          .filter(d => d && allowedHosts.has(String(d.host || '').trim().toLowerCase()))
-          .map(d => ({ host: String(d.host).trim().toLowerCase(), enabled: d.enabled !== false }));
+        const seenHosts = new Set();
+        const filteredDomains = [];
+        for (const d of Array.isArray(pc.domains) ? pc.domains : []) {
+          if (!d) continue;
+          const host = String(d.host || '').trim().toLowerCase();
+          if (!host || seenHosts.has(host)) continue;
+          seenHosts.add(host);
+          filteredDomains.push({ host, enabled: d.enabled !== false });
+        }
         const out = {
           id: pc.id,
           name: pc.name,
@@ -315,10 +453,16 @@ const PhantomUI = (() => {
     clearEl,
     setHidden,
     formatProtocolLabel,
+    isHttpProxyType,
+    isGlobalAuthActive,
+    usesGlobalAuth,
     formatControlLevel,
     normalizeEditorEndpoint,
     validateEditorEndpoint,
+    normalizeCustomDomainInput,
     getEnabledServiceIds,
+    getCustomDomains,
+    rebuildProxyDomains,
     routeSummary,
     formatProxyStatusLine,
     findRoutePrecedenceConflicts,

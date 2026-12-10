@@ -11,9 +11,15 @@
     clearEl,
     setHidden,
     formatProtocolLabel,
+    isHttpProxyType,
+    isGlobalAuthActive,
+    usesGlobalAuth,
     formatControlLevel,
     validateEditorEndpoint,
+    normalizeCustomDomainInput,
     getEnabledServiceIds,
+    getCustomDomains,
+    rebuildProxyDomains,
     formatProxyStatusLine,
     findRoutePrecedenceConflicts,
     setStatusDotState,
@@ -122,8 +128,266 @@
     return { row, toggle };
   }
 
-  function renderGlobalControls(container, configState, onConfigUpdated) {
+  function renderGlobalControls(container, configState, onConfigUpdated, onGlobalAuthUpdated = () => {}) {
     clearEl(container);
+
+    // Global proxy authentication card
+    const globalAuthCard = el(container, 'div', 'control-row control-row--stacked');
+    globalAuthCard.id = 'globalAuthCard';
+
+    const globalAuthHeader = el(globalAuthCard, 'div', 'control-row-header');
+    const globalAuthInfo = el(globalAuthHeader, 'div', 'control-info control-info--static');
+    const globalAuthTitleRow = el(globalAuthInfo, 'label', 'control-title-row');
+    globalAuthTitleRow.htmlFor = 'globalAuthToggle';
+    el(globalAuthTitleRow, 'span', 'control-title', 'Global proxy authentication');
+    const globalAuthBadge = el(globalAuthTitleRow, 'span', 'badge badge--disabled is-hidden');
+    globalAuthBadge.id = 'globalAuthBadge';
+    el(
+      globalAuthInfo,
+      'span',
+      'control-desc',
+      'Use one shared username and password for HTTP/HTTPS proxies without their own saved credentials. SOCKS proxies are unaffected.'
+    );
+
+    const globalAuthActions = el(globalAuthHeader, 'div', 'control-actions');
+    const editGlobalAuthBtn = el(globalAuthActions, 'button', 'btn btn-sm is-hidden', 'Edit');
+    editGlobalAuthBtn.type = 'button';
+    editGlobalAuthBtn.id = 'editGlobalAuthBtn';
+    const clearGlobalAuthBtn = el(globalAuthActions, 'button', 'btn btn-sm btn-danger is-hidden', 'Clear');
+    clearGlobalAuthBtn.type = 'button';
+    clearGlobalAuthBtn.id = 'clearGlobalAuthBtn';
+
+    const globalAuthSwitch = el(globalAuthActions, 'label', 'switch');
+    globalAuthSwitch.title = 'Enable global proxy authentication';
+    const globalAuthToggle = el(globalAuthSwitch, 'input', 'global-auth-toggle');
+    globalAuthToggle.type = 'checkbox';
+    globalAuthToggle.id = 'globalAuthToggle';
+    globalAuthToggle.setAttribute('aria-label', 'Enable global proxy authentication');
+    el(globalAuthSwitch, 'span', 'switch-track');
+
+    const globalAuthError = el(globalAuthCard, 'div', 'error-box is-hidden');
+    globalAuthError.id = 'globalAuthError';
+    globalAuthError.setAttribute('role', 'alert');
+
+    const globalAuthForm = el(globalAuthCard, 'form', 'proxy-form-grid global-auth-form is-hidden');
+    globalAuthForm.id = 'globalAuthForm';
+    globalAuthForm.noValidate = true;
+
+    const { input: globalAuthUser } = appendFormField(
+      globalAuthForm,
+      'Username',
+      'text',
+      'input global-auth-user',
+      '',
+      '',
+      { maxLength: 256 }
+    );
+    globalAuthUser.id = 'globalAuthUser';
+    const { input: globalAuthPass } = appendFormField(
+      globalAuthForm,
+      'Password',
+      'password',
+      'input global-auth-pass',
+      '',
+      '',
+      { autocomplete: 'new-password', maxLength: 256 }
+    );
+    globalAuthPass.id = 'globalAuthPass';
+
+    const globalAuthHelpRow = el(globalAuthForm, 'div', 'proxy-credential-row');
+    const globalAuthHelp = el(globalAuthHelpRow, 'span', 'help-text');
+    globalAuthHelp.id = 'globalAuthHelp';
+
+    const globalAuthFormActions = el(globalAuthForm, 'div', 'proxy-form-actions');
+    const saveGlobalAuthBtn = el(globalAuthFormActions, 'button', 'btn btn-primary', 'Save credentials');
+    saveGlobalAuthBtn.type = 'submit';
+    saveGlobalAuthBtn.id = 'saveGlobalAuthBtn';
+    const cancelGlobalAuthBtn = el(globalAuthFormActions, 'button', 'btn', 'Cancel');
+    cancelGlobalAuthBtn.type = 'button';
+    cancelGlobalAuthBtn.id = 'cancelGlobalAuthBtn';
+
+    let globalAuthBusy = false;
+
+    const showGlobalAuthError = (message = '') => {
+      globalAuthError.textContent = message;
+      setHidden(globalAuthError, !message);
+    };
+
+    const clearGlobalAuthInputs = () => {
+      globalAuthUser.value = '';
+      globalAuthPass.value = '';
+    };
+
+    const syncGlobalAuthUi = () => {
+      const hasSaved = configState.hasGlobalAuth === true;
+      const enabled = hasSaved && configState.globalAuthEnabled === true;
+      const formOpen = !globalAuthForm.classList.contains('is-hidden');
+
+      if (enabled) {
+        globalAuthBadge.textContent = 'Active';
+        globalAuthBadge.className = 'badge badge--global-auth';
+      } else if (hasSaved) {
+        globalAuthBadge.textContent = 'Saved · off';
+        globalAuthBadge.className = 'badge badge--disabled';
+      } else {
+        globalAuthBadge.textContent = '';
+        globalAuthBadge.className = 'badge badge--disabled is-hidden';
+      }
+
+      setHidden(editGlobalAuthBtn, !hasSaved || formOpen);
+      setHidden(clearGlobalAuthBtn, !hasSaved || formOpen);
+      globalAuthToggle.checked = enabled || (!hasSaved && formOpen);
+      globalAuthPass.placeholder = hasSaved ? 'Password saved' : '';
+      globalAuthHelp.textContent = hasSaved
+        ? 'Global credentials saved locally. Enter a new username and password to replace them.'
+        : 'Credentials are locally obfuscated in extension storage and applied only to HTTP/HTTPS proxies without per-proxy credentials.';
+    };
+
+    container._syncGlobalAuthUi = syncGlobalAuthUi;
+
+    const closeGlobalAuthForm = () => {
+      showGlobalAuthError('');
+      clearGlobalAuthInputs();
+      setHidden(globalAuthForm, true);
+      syncGlobalAuthUi();
+    };
+
+    globalAuthToggle.addEventListener('change', async () => {
+      if (globalAuthBusy) {
+        syncGlobalAuthUi();
+        return;
+      }
+      showFeedback('proxyFeedback', '');
+      showGlobalAuthError('');
+
+      if (configState.hasGlobalAuth !== true) {
+        if (globalAuthToggle.checked) {
+          setHidden(globalAuthForm, false);
+          syncGlobalAuthUi();
+          globalAuthUser.focus?.();
+        } else {
+          closeGlobalAuthForm();
+        }
+        return;
+      }
+
+      const previous = configState.globalAuthEnabled === true;
+      const next = globalAuthToggle.checked;
+      globalAuthBusy = true;
+      globalAuthToggle.setAttribute('aria-busy', 'true');
+      const res = await sendMutation({
+        type: MSG.CONFIG_SET,
+        globalAuth: { action: 'preserve', enabled: next }
+      });
+      globalAuthBusy = false;
+      globalAuthToggle.removeAttribute('aria-busy');
+      if (!res || res.ok === false) {
+        configState.globalAuthEnabled = previous;
+        syncGlobalAuthUi();
+        showGlobalAuthError(res?.error || 'Unable to update global proxy authentication.');
+        return;
+      }
+      configState.hasGlobalAuth = res.hasGlobalAuth !== false;
+      configState.globalAuthEnabled = res.globalAuthEnabled === true;
+      syncGlobalAuthUi();
+      onGlobalAuthUpdated();
+    });
+
+    editGlobalAuthBtn.addEventListener('click', () => {
+      if (globalAuthBusy) return;
+      showGlobalAuthError('');
+      clearGlobalAuthInputs();
+      setHidden(globalAuthForm, false);
+      syncGlobalAuthUi();
+      globalAuthUser.focus?.();
+    });
+
+    cancelGlobalAuthBtn.addEventListener('click', () => {
+      if (globalAuthBusy) return;
+      closeGlobalAuthForm();
+    });
+
+    globalAuthForm.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        if (!globalAuthBusy) closeGlobalAuthForm();
+      }
+    });
+
+    globalAuthForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (globalAuthBusy) return;
+      showFeedback('proxyFeedback', '');
+      showGlobalAuthError('');
+
+      const username = globalAuthUser.value.trim();
+      const password = globalAuthPass.value;
+      if (!username || !password) {
+        showGlobalAuthError('Enter both username and password for global auth.');
+        if (!username) globalAuthUser.focus?.();
+        else globalAuthPass.focus?.();
+        return;
+      }
+
+      globalAuthBusy = true;
+      saveGlobalAuthBtn.disabled = true;
+      saveGlobalAuthBtn.textContent = 'Saving...';
+      const res = await sendMutation({
+        type: MSG.CONFIG_SET,
+        globalAuth: {
+          action: 'replace',
+          enabled: true,
+          username,
+          password
+        }
+      });
+      globalAuthBusy = false;
+      saveGlobalAuthBtn.disabled = false;
+      saveGlobalAuthBtn.textContent = 'Save credentials';
+
+      if (!res || res.ok === false) {
+        showGlobalAuthError(res?.error || 'Unable to save global proxy credentials.');
+        return;
+      }
+
+      configState.hasGlobalAuth = res.hasGlobalAuth !== false;
+      configState.globalAuthEnabled = res.globalAuthEnabled !== false;
+      clearGlobalAuthInputs();
+      setHidden(globalAuthForm, true);
+      syncGlobalAuthUi();
+      showFeedback('proxyFeedback', 'Global proxy credentials saved.', 'ok');
+      onGlobalAuthUpdated();
+    });
+
+    clearGlobalAuthBtn.addEventListener('click', async () => {
+      if (globalAuthBusy) return;
+      showFeedback('proxyFeedback', '');
+      showGlobalAuthError('');
+      if (typeof confirm === 'function' && !confirm('Clear saved global proxy credentials?')) {
+        return;
+      }
+      globalAuthBusy = true;
+      clearGlobalAuthBtn.disabled = true;
+      const res = await sendMutation({
+        type: MSG.CONFIG_SET,
+        globalAuth: { action: 'clear' }
+      });
+      globalAuthBusy = false;
+      clearGlobalAuthBtn.disabled = false;
+      if (!res || res.ok === false) {
+        showGlobalAuthError(res?.error || 'Unable to clear global proxy credentials.');
+        return;
+      }
+      configState.hasGlobalAuth = false;
+      configState.globalAuthEnabled = false;
+      clearGlobalAuthInputs();
+      setHidden(globalAuthForm, true);
+      syncGlobalAuthUi();
+      showFeedback('proxyFeedback', 'Global proxy credentials cleared.', 'ok');
+      onGlobalAuthUpdated();
+    });
+
+    syncGlobalAuthUi();
 
     // Chrome service bypass row
     const bypassRow = el(container, 'div', 'control-row');
@@ -258,14 +522,14 @@
     const ensureEmptyState = () => {
       if (proxyConfigs.length === 0 && !proxyContainer.querySelector('.proxy-empty')) {
         const empty = el(proxyContainer, 'div', 'empty-state proxy-empty');
-        el(empty, 'div', '', 'No proxy servers configured. Add a proxy to route Global, YouTube, or Twitch traffic.');
+        el(empty, 'div', '', 'No proxy servers configured. Add a proxy to route YouTube, Twitch, custom addresses, or Global traffic.');
       }
     };
 
-    const syncAllCardsState = (retestIfResumed = false) => {
+    const syncAllCardsState = (retestIfResumed = false, retestForGlobalAuth = false) => {
       proxyContainer.querySelectorAll('.proxy-card').forEach((card, domIdx) => {
         card.dataset.index = String(domIdx);
-        card._syncExternalState?.(retestIfResumed, domIdx);
+        card._syncExternalState?.(retestIfResumed, domIdx, retestForGlobalAuth);
       });
       updateBypassWarning(configState.globalProxyEnabled === true);
     };
@@ -352,7 +616,7 @@
       const titleEl = el(titleRow, 'div', 'proxy-title', initialTitle);
       titleEl.title = initialTitle;
       const protoBadge = el(titleRow, 'span', 'badge badge--protocol', formatProtocolLabel(pc.type));
-      const authBadge = el(titleRow, 'span', `badge badge--auth${pc.hasCredentials ? '' : ' is-hidden'}`, 'Auth saved');
+      const authBadge = el(titleRow, 'span', `badge badge--auth proxy-auth-badge${pc.hasCredentials ? '' : ' is-hidden'}`, 'Auth saved');
       el(main, 'div', 'proxy-endpoint', isAccepted ? `${pc.host}:${pc.port}` : '');
 
       const statusLine = el(main, 'div', 'proxy-status-line');
@@ -382,10 +646,29 @@
       const errorEl = el(card, 'div', 'error-box proxy-error is-hidden');
       errorEl.setAttribute('role', 'alert');
 
-      // Service routing section (YouTube / Twitch only; Global is in header actions)
+      // Service routing + Custom addresses section (Global is in header actions)
       const routingSection = el(card, 'div', 'routing-section');
       el(routingSection, 'div', 'routing-section-title', 'Service routing');
       const routingOptions = el(routingSection, 'div', 'routing-options');
+
+      const customBlock = el(routingSection, 'div', 'custom-domains-block');
+      const customHeader = el(customBlock, 'div', 'custom-domains-header');
+      el(customHeader, 'span', 'routing-section-title', 'Custom addresses');
+      el(customHeader, 'span', 'custom-domains-hint', 'Exact host & subdomains only · no auto-link expansion');
+
+      const customForm = el(customBlock, 'form', 'custom-domain-form');
+      customForm.noValidate = true;
+      const customInput = el(customForm, 'input', 'input input-mono proxy-domain-input');
+      customInput.type = 'text';
+      customInput.placeholder = 'example.com or 1.2.3.4';
+      customInput.autocomplete = 'off';
+      customInput.spellcheck = false;
+      customInput.maxLength = 253;
+      customInput.setAttribute('aria-label', 'Add custom domain or address');
+      const customAddBtn = el(customForm, 'button', 'btn btn-sm proxy-add-domain-btn', 'Add');
+      customAddBtn.type = 'submit';
+      const customList = el(customBlock, 'div', 'custom-domain-list is-hidden');
+
       const precedenceNote = el(routingSection, 'div', 'precedence-note is-hidden');
 
       const globalActiveNote = el(
@@ -414,12 +697,30 @@
       };
 
       const updateCredentialHelp = () => {
+        const usingGlobalInEditor = !displayedHasCredentials &&
+          isHttpProxyType(typeSelect.value) &&
+          isGlobalAuthActive(configState);
         credHelp.textContent = displayedHasCredentials
           ? 'Credentials saved locally. Leave fields blank to keep them.'
-          : 'Credentials are locally obfuscated in extension storage and used only for proxy authentication.';
+          : (usingGlobalInEditor
+              ? 'Using Global Auth. Leave blank to use shared credentials, or enter credentials here to override.'
+              : 'Credentials are locally obfuscated in extension storage and used only for proxy authentication.');
         passInput.placeholder = displayedHasCredentials ? 'Password saved' : '';
         setHidden(clearCredBtn, !displayedHasCredentials);
-        setHidden(authBadge, !pc.hasCredentials);
+
+        if (pc.hasCredentials) {
+          authBadge.textContent = 'Auth saved';
+          authBadge.className = 'badge badge--auth proxy-auth-badge';
+          authBadge.title = 'Per-proxy credentials saved locally';
+        } else if (usesGlobalAuth(pc, configState)) {
+          authBadge.textContent = 'Global auth';
+          authBadge.className = 'badge badge--global-auth proxy-auth-badge';
+          authBadge.title = 'Using shared Global Auth credentials';
+        } else {
+          authBadge.textContent = '';
+          authBadge.className = 'badge badge--auth proxy-auth-badge is-hidden';
+          authBadge.title = '';
+        }
       };
 
       const resetCredentialStateAfterSave = () => {
@@ -461,8 +762,8 @@
           clearCredentialInputs();
           pendingCredentialAction = 'clear';
           displayedHasCredentials = false;
-          updateCredentialHelp();
         }
+        updateCredentialHelp();
         previousType = typeSelect.value;
       };
 
@@ -581,6 +882,43 @@
         editBtn.focus?.();
       };
 
+      let customDomainBusy = false;
+
+      const renderCustomDomains = () => {
+        clearEl(customList);
+        const customDomains = getCustomDomains(pc);
+        setHidden(customList, customDomains.length === 0);
+        for (const entry of customDomains) {
+          const chip = el(customList, 'span', 'custom-domain-chip');
+          el(chip, 'span', 'custom-domain-host', entry.host);
+          const removeBtn = el(chip, 'button', 'custom-domain-remove-btn', '×');
+          removeBtn.type = 'button';
+          removeBtn.setAttribute('aria-label', `Remove ${entry.host}`);
+          removeBtn.title = `Remove ${entry.host}`;
+          removeBtn.addEventListener('click', async () => {
+            if (customDomainBusy) return;
+            showCardError('');
+            const prevDomains = Array.isArray(pc.domains) ? pc.domains.map(d => ({ ...d })) : [];
+            const nextCustom = getCustomDomains(pc).filter(d => d.host !== entry.host);
+            pc.domains = rebuildProxyDomains(getEnabledServiceIds(pc), nextCustom);
+            renderCustomDomains();
+            if (pc.accepted) {
+              customDomainBusy = true;
+              const res = await saveAllConfigs();
+              customDomainBusy = false;
+              if (!res || res.ok === false || res.errors?.length) {
+                pc.domains = prevDomains;
+                renderCustomDomains();
+                showCardError(res?.error || res?.errors?.[0] || `Unable to remove ${entry.host}.`);
+                return;
+              }
+              syncAllCardsState(false);
+              onStateChange();
+            }
+          });
+        }
+      };
+
       const renderServiceRouting = () => {
         clearEl(routingOptions);
         const enabledServices = getEnabledServiceIds(pc);
@@ -597,9 +935,7 @@
             const nextChecked = e.target.checked;
             const currentServices = getEnabledServiceIds(pc);
             currentServices[service.id] = nextChecked;
-            pc.domains = ROUTE_SERVICES
-              .filter(s => currentServices[s.id])
-              .map(s => ({ host: s.host, enabled: true }));
+            pc.domains = rebuildProxyDomains(currentServices, getCustomDomains(pc));
             row.classList.toggle('is-active', nextChecked);
             if (pc.accepted) {
               routeBusy = true;
@@ -620,8 +956,79 @@
           });
           routingOptions.appendChild(row);
         }
+        renderCustomDomains();
         syncPrecedenceNote();
       };
+
+      customForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (customDomainBusy) return;
+        showCardError('');
+        const parsed = normalizeCustomDomainInput(customInput.value);
+        if (!parsed.ok) {
+          showCardError(parsed.error);
+          customInput.focus?.();
+          return;
+        }
+
+        const host = parsed.host;
+        const matchedService = ROUTE_SERVICES.find(s => s.host === host);
+        const currentServices = getEnabledServiceIds(pc);
+        const currentCustom = getCustomDomains(pc);
+
+        if (matchedService) {
+          customInput.value = '';
+          if (currentServices[matchedService.id]) {
+            showCardError(`${matchedService.label} routing is already enabled above.`);
+            return;
+          }
+          const prevDomains = Array.isArray(pc.domains) ? pc.domains.map(d => ({ ...d })) : [];
+          currentServices[matchedService.id] = true;
+          pc.domains = rebuildProxyDomains(currentServices, currentCustom);
+          renderServiceRouting();
+          if (pc.accepted) {
+            customDomainBusy = true;
+            const res = await saveAllConfigs();
+            customDomainBusy = false;
+            if (!res || res.ok === false || res.errors?.length) {
+              pc.domains = prevDomains;
+              renderServiceRouting();
+              showCardError(res?.error || res?.errors?.[0] || `Unable to enable ${matchedService.label} routing.`);
+              return;
+            }
+            syncAllCardsState(false);
+            onStateChange();
+          }
+          return;
+        }
+
+        if (currentCustom.some(d => d.host === host)) {
+          showCardError(`${host} is already added to this proxy.`);
+          customInput.focus?.();
+          return;
+        }
+
+        const prevDomains = Array.isArray(pc.domains) ? pc.domains.map(d => ({ ...d })) : [];
+        pc.domains = rebuildProxyDomains(currentServices, [...currentCustom, { host, enabled: true }]);
+        customInput.value = '';
+        renderCustomDomains();
+        if (pc.accepted) {
+          customDomainBusy = true;
+          customAddBtn.setAttribute('aria-busy', 'true');
+          const res = await saveAllConfigs();
+          customDomainBusy = false;
+          customAddBtn.removeAttribute('aria-busy');
+          if (!res || res.ok === false || res.errors?.length) {
+            pc.domains = prevDomains;
+            customInput.value = host;
+            renderCustomDomains();
+            showCardError(res?.error || res?.errors?.[0] || `Unable to add ${host}.`);
+            return;
+          }
+          syncAllCardsState(false);
+          onStateChange();
+        }
+      });
 
       clearCredBtn.addEventListener('click', async () => {
         if (clearCredBtn.disabled || acceptBtn.disabled) return;
@@ -926,10 +1333,11 @@
         onStateChange();
       });
 
-      card._syncExternalState = (retestIfResumed = false, domIdx = index) => {
+      card._syncExternalState = (retestIfResumed = false, domIdx = index, retestForGlobalAuth = false) => {
         const displayTitle = pc.name || `Proxy ${domIdx + 1}`;
         titleEl.textContent = displayTitle;
         titleEl.title = displayTitle;
+        updateCredentialHelp();
         const globalActive = isGlobalNow();
         globalBtn.classList.toggle('is-active', globalActive);
         globalBtn.setAttribute('aria-pressed', String(globalActive));
@@ -943,7 +1351,13 @@
         }
         syncPrecedenceNote();
         syncStatusLine();
-        if (retestIfResumed && pc.accepted && isMasterEnabled() && pc.enabled !== false) {
+        const shouldRetestForGlobalAuth = retestForGlobalAuth &&
+          pc.accepted &&
+          isMasterEnabled() &&
+          pc.enabled !== false &&
+          !pc.hasCredentials &&
+          isHttpProxyType(pc.type);
+        if ((retestIfResumed && pc.accepted && isMasterEnabled() && pc.enabled !== false) || shouldRetestForGlobalAuth) {
           runTest();
         }
       };
@@ -967,14 +1381,19 @@
       clearEl(proxyContainer);
       if (proxyConfigs.length === 0) {
         const empty = el(proxyContainer, 'div', 'empty-state proxy-empty');
-        el(empty, 'div', '', 'No proxy servers configured. Add a proxy to route Global, YouTube, or Twitch traffic.');
+        el(empty, 'div', '', 'No proxy servers configured. Add a proxy to route YouTube, Twitch, custom addresses, or Global traffic.');
       } else {
         proxyConfigs.forEach((pc, idx) => {
           proxyContainer.appendChild(renderCard(pc, idx));
         });
         syncAllCardsState(false);
       }
-      renderGlobalControls(globalControlsContainer, configState, onStateChange);
+      renderGlobalControls(
+        globalControlsContainer,
+        configState,
+        onStateChange,
+        () => syncAllCardsState(false, true)
+      );
     };
 
     addBtn.onclick = () => {
@@ -1125,7 +1544,7 @@
 
     addMetric(proxyGroup, 'Master switch', masterEnabled ? 'On' : 'Paused', masterEnabled ? 'ok' : 'disabled');
     addMetric(proxyGroup, 'Configured proxies', `${proxy.acceptedCount || 0} / ${proxy.configuredCount || 0}`);
-    addMetric(proxyGroup, 'Active service routes', proxy.routedDomainCount || 0);
+    addMetric(proxyGroup, 'Active domain routes', proxy.routedDomainCount || 0);
     addMetric(proxyGroup, 'Requested routing', requestedLabel, proxy.requestedRouting && masterEnabled ? 'ok' : 'disabled');
     addMetric(proxyGroup, 'Effective routing', effectiveLabel, effectiveState);
     addMetric(
@@ -1216,9 +1635,9 @@
           showFeedback('backupFeedback', 'Selected file is not valid JSON.', 'error');
           return;
         }
-        const hasExistingProxies = currentProxyConfigsRef.some(pc => pc?.accepted === true);
+        const hasExistingState = currentProxyConfigsRef.some(pc => pc?.accepted === true) || activeConfigState?.hasGlobalAuth === true;
         if (
-          hasExistingProxies &&
+          hasExistingState &&
           typeof confirm === 'function' &&
           !confirm('Importing settings will replace your current proxy configurations and clear saved credentials. Continue?')
         ) {
@@ -1242,7 +1661,7 @@
   }
 
   function hasOpenEditorCard() {
-    return !!document.querySelector('#proxyContainer .proxy-input-group:not(.is-hidden)');
+    return !!document.querySelector('#proxyContainer .proxy-input-group:not(.is-hidden), #globalAuthForm:not(.is-hidden)');
   }
 
   async function loadSettings() {
@@ -1260,9 +1679,25 @@
     if (!storageSyncAttached && typeof chrome !== 'undefined' && chrome.storage?.onChanged?.addListener) {
       storageSyncAttached = true;
       chrome.storage.onChanged.addListener((changes, area) => {
-        if (area !== 'local' || (!changes.config && !changes.proxyConfigs)) return;
+        if (area !== 'local' || (!changes.config && !changes.proxyConfigs && !changes.globalProxyAuth)) return;
         if (inFlightLocalMutations > 0 || Date.now() < suppressStorageSyncUntil) return;
         if (hasOpenEditorCard()) {
+          let globalAuthChangedExternally = false;
+          if (changes.globalProxyAuth && activeConfigState) {
+            const nextGlobalAuth = changes.globalProxyAuth.newValue;
+            const hasGlobalAuth = !!(
+              nextGlobalAuth &&
+              typeof nextGlobalAuth === 'object' &&
+              nextGlobalAuth.authIv &&
+              nextGlobalAuth.authCipher
+            );
+            activeConfigState.hasGlobalAuth = hasGlobalAuth;
+            activeConfigState.globalAuthEnabled = hasGlobalAuth && nextGlobalAuth.enabled === true;
+            globalAuthChangedExternally = true;
+            if (!document.querySelector('#globalAuthForm:not(.is-hidden)')) {
+              document.getElementById('globalControlsContainer')?._syncGlobalAuthUi?.();
+            }
+          }
           if (changes.config?.newValue && typeof changes.config.newValue === 'object') {
             if (activeConfigState) {
               const prevMaster = activeConfigState.enabled !== false;
@@ -1275,10 +1710,12 @@
                 webrtcSelect.value = activeConfigState.webRtcLeakProtection;
               }
               const nextMaster = activeConfigState.enabled !== false;
-              activeProxyController?.syncAllCardsState(!prevMaster && nextMaster);
+              activeProxyController?.syncAllCardsState(!prevMaster && nextMaster, globalAuthChangedExternally);
             } else {
               syncMasterIndicator(changes.config.newValue);
             }
+          } else if (globalAuthChangedExternally) {
+            activeProxyController?.syncAllCardsState(false, true);
           }
           loadHealthPanel();
           return;

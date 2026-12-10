@@ -90,7 +90,7 @@ test('loaded extension E2E smoke', async (t) => {
       })()`);
     }, 'saved proxy active card');
 
-    // Enable YouTube and Twitch routing on the saved proxy
+    // Enable YouTube, Twitch, and a custom address on the saved proxy
     await evaluate(browser.cdp, settings.sessionId, `(() => {
       const card = document.querySelector('.proxy-card');
       for (const sel of ['.route-toggle--youtube', '.route-toggle--twitch']) {
@@ -98,15 +98,40 @@ test('loaded extension E2E smoke', async (t) => {
         toggle.checked = true;
         toggle.dispatchEvent(new Event('change', { bubbles: true }));
       }
+      card.querySelector('.proxy-domain-input').value = 'custom.example.org';
+      card.querySelector('.proxy-add-domain-btn').click();
     })()`);
 
     await waitFor(async () => {
       const configs = await sendRuntimeMessage(browser.cdp, settings.sessionId, { type: 'PROXY_CONFIG_GET' });
       const domains = configs?.[0]?.domains?.map(d => d.host) || [];
-      return domains.includes('youtube.com') && domains.includes('twitch.tv') ? domains : null;
-    }, 'persisted YouTube and Twitch routes');
+      return domains.includes('youtube.com') && domains.includes('twitch.tv') && domains.includes('custom.example.org')
+        ? domains
+        : null;
+    }, 'persisted YouTube, Twitch, and custom routes');
 
-    // Open Popup and confirm proxy card, HTTPS protocol summary, and active YouTube/Twitch pills render
+    // Enable and save Global Auth in Settings and confirm no secret fields are exposed via CONFIG_GET
+    await evaluate(browser.cdp, settings.sessionId, `(() => {
+      const toggle = document.getElementById('globalAuthToggle');
+      toggle.checked = true;
+      toggle.dispatchEvent(new Event('change', { bubbles: true }));
+      document.getElementById('globalAuthUser').value = 'e2e-shared-user';
+      document.getElementById('globalAuthPass').value = 'e2e-shared-pass';
+      document.getElementById('saveGlobalAuthBtn').click();
+    })()`);
+
+    const cfgAfterGlobalAuth = await waitFor(async () => {
+      const cfg = await sendRuntimeMessage(browser.cdp, settings.sessionId, { type: 'CONFIG_GET' });
+      return cfg?.hasGlobalAuth && cfg?.globalAuthEnabled ? cfg : null;
+    }, 'persisted global auth');
+    assert.strictEqual('authIv' in cfgAfterGlobalAuth, false);
+    assert.strictEqual('authCipher' in cfgAfterGlobalAuth, false);
+    assert.strictEqual('password' in cfgAfterGlobalAuth, false);
+
+    const settingsGlobalBadge = await evaluate(browser.cdp, settings.sessionId, 'document.querySelector(".proxy-card .proxy-auth-badge")?.textContent || ""');
+    assert.strictEqual(settingsGlobalBadge, 'Global auth');
+
+    // Open Popup and confirm proxy card, HTTPS global auth summary, active YouTube/Twitch pills, and +1 custom badge render
     const popup = await openExtensionPage(browser.cdp, browser.extensionId, 'ui/popup.html');
     const popupState = await waitFor(async () => {
       return await evaluate(browser.cdp, popup.sessionId, `(() => {
@@ -117,16 +142,18 @@ test('loaded extension E2E smoke', async (t) => {
           endpoint: card.querySelector('.proxy-endpoint')?.textContent,
           meta: card.querySelector('.proxy-meta')?.textContent,
           ytPressed: card.querySelector('.pill-btn--youtube')?.getAttribute('aria-pressed'),
-          twPressed: card.querySelector('.pill-btn--twitch')?.getAttribute('aria-pressed')
+          twPressed: card.querySelector('.pill-btn--twitch')?.getAttribute('aria-pressed'),
+          customBadge: card.querySelector('.popup-custom-badge')?.textContent
         };
       })()`);
     }, 'popup proxy card hydration');
 
     assert.strictEqual(popupState.title, 'E2E Stream Node');
     assert.strictEqual(popupState.endpoint, 'e2e.proxy.invalid:8443');
-    assert.match(popupState.meta, /^HTTPS · no auth/);
+    assert.match(popupState.meta, /^HTTPS · global auth/);
     assert.strictEqual(popupState.ytPressed, 'true');
     assert.strictEqual(popupState.twPressed, 'true');
+    assert.strictEqual(popupState.customBadge, '+1 custom');
 
     // Toggle Master Routing OFF in Popup and confirm paused banner + PAUSED status
     await evaluate(browser.cdp, popup.sessionId, `(() => {
@@ -144,9 +171,13 @@ test('loaded extension E2E smoke', async (t) => {
     }, 'popup master-off paused state');
     assert.strictEqual(pausedState.statusText, 'PAUSED (Master off)');
 
-    // Clean up proxy configs and re-enable master routing
+    // Clean up proxy configs, global auth, and re-enable master routing
     await sendRuntimeMessage(browser.cdp, settings.sessionId, { type: 'PROXY_CONFIG_SET', proxyConfigs: [] });
-    await sendRuntimeMessage(browser.cdp, settings.sessionId, { type: 'CONFIG_SET', config: { enabled: true } });
+    await sendRuntimeMessage(browser.cdp, settings.sessionId, {
+      type: 'CONFIG_SET',
+      config: { enabled: true },
+      globalAuth: { action: 'clear' }
+    });
 
     popup.disposeListeners();
     settings.disposeListeners();

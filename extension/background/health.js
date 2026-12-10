@@ -13,8 +13,6 @@ import {
 } from './webrtc.js';
 import { getProxyRoutingStatus } from './proxy.js';
 
-const ALLOWED_ROUTE_DOMAINS = new Set(['youtube.com', 'twitch.tv']);
-
 function asArray(value) {
   return Array.isArray(value) ? value : [];
 }
@@ -81,7 +79,8 @@ function countEnabledProxyDomains(proxyConfigs, config = {}) {
     if (globalId !== null && pc.id === globalId) continue;
     count += asArray(pc.domains).filter(domain =>
       domain?.enabled !== false &&
-      ALLOWED_ROUTE_DOMAINS.has(String(domain?.host || '').trim().toLowerCase())
+      typeof domain?.host === 'string' &&
+      domain.host.trim().length > 0
     ).length;
   }
   return count;

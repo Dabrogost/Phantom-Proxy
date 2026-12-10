@@ -12,8 +12,8 @@ import { isValidHostname, normalizeDomain } from './domainValidation.js';
 const DOMAIN_RE = /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/i;
 const PROXY_TYPES = new Set(['PROXY', 'HTTPS', 'SOCKS4', 'SOCKS5']);
 const SOCKS_PROXY_TYPES = new Set(['SOCKS4', 'SOCKS5']);
-const ALLOWED_ROUTE_DOMAINS = new Set(['youtube.com', 'twitch.tv']);
 const MAX_PROXY_CONFIGS = 100;
+const MAX_DOMAINS_PER_PROXY = 200;
 const MAX_PROXY_NAME_LEN = 80;
 const MAX_PROXY_CREDENTIAL_LEN = 256;
 const MAX_PROXY_AUTH_IV_LEN = 128;
@@ -106,13 +106,17 @@ function validateProxyConfig(pc, index) {
   if (pc.domains !== undefined && !Array.isArray(pc.domains)) {
     errors.push('domains must be an array');
   } else if (Array.isArray(pc.domains)) {
-    for (const d of pc.domains) {
-      const host = normalizeDomain(d?.host);
-      if (!host || !ALLOWED_ROUTE_DOMAINS.has(host)) {
-        errors.push('unsupported routing domain (only youtube.com and twitch.tv are allowed)');
-        break;
+    if (pc.domains.length > MAX_DOMAINS_PER_PROXY) {
+      errors.push(`domain limit is ${MAX_DOMAINS_PER_PROXY} per proxy`);
+    } else {
+      for (const d of pc.domains) {
+        const host = normalizeDomain(d?.host);
+        if (!host) {
+          errors.push('invalid routing domain');
+          break;
+        }
+        domainsByHost.set(host, { host, enabled: d?.enabled !== false });
       }
-      domainsByHost.set(host, { host, enabled: d?.enabled !== false });
     }
   }
   const domains = Array.from(domainsByHost.values());

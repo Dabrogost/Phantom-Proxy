@@ -5,7 +5,7 @@
 
   <p>
     <strong>Minimal, zero-build Manifest V3 split-tunnel proxy router for Chromium browsers</strong><br>
-    Dedicated strictly to YouTube, Twitch, and Global fallback routing with Smart-Link expansion and WebRTC leak protection.
+    Dedicated to YouTube &amp; Twitch Smart-Link routing, custom direct addresses, and Global fallback with WebRTC leak protection.
   </p>
 
   <p>
@@ -17,6 +17,7 @@
 
   <p>
     <a href="#routing-model">Routing Model</a> &middot;
+    <a href="#known-limitations">Limitations</a> &middot;
     <a href="#features">Features</a> &middot;
     <a href="#installation">Installation</a> &middot;
     <a href="#security">Security</a> &middot;
@@ -35,28 +36,36 @@ Everything outside your configured routes stays on your direct local connection 
 
 ## Routing Model
 
-Each configured proxy has strictly three routing options: **YouTube**, **Twitch**, and **Global fallback**.
+Each configured proxy supports dedicated **YouTube** and **Twitch** Smart-Link toggles, **Custom addresses** (no auto-expansion), and **Global fallback**.
 
 | Option | Scope | Behavior |
 | :--- | :--- | :--- |
 | **YouTube** | `youtube.com` + Smart-Link hosts | Automatically expands to `googlevideo.com`, `ytimg.com`, `ggpht.com`, `youtube-nocookie.com`, `youtu.be`, `youtubei.googleapis.com`, and `youtube.googleapis.com` to prevent UI/CDN region mismatches. |
 | **Twitch** | Playback tokens & HLS manifests | Split-tunnels `gql.twitch.tv`, `usher.ttvnw.net`, `video-weaver.*.hls.ttvnw.net`, `*.playlist.ttvnw.net`, and `*.playlist.live-video.net` while keeping `www.twitch.tv`, chat, UI, and `video-edge-*` segments direct. Dynamically registers `content/twitch_handler.js` in the page MAIN world to strip `Authorization` strictly on `PlaybackAccessToken` GraphQL operations. |
-| **Global fallback** | All unmatched traffic | Routes any remaining browser traffic through the selected proxy while allowing other proxies' explicit YouTube or Twitch routes to take precedence. |
+| **Custom addresses** | Exact domain/subdomains or IPv4 | Routes only the exact hostname and its subdomains (or exact IPv4 address). **No Smart-Link auto-link expansion** is ever applied to custom addresses. |
+| **Global fallback** | All unmatched traffic | Routes any remaining browser traffic through the selected proxy while allowing other proxies' explicit YouTube, Twitch, or custom address routes to take precedence. |
 
 ### Route Precedence
 
 ```text
 Incoming Request
-  |-- 1. Chrome & Google Service Bypass (enabled by default) --> DIRECT
-  |-- 2. Temporary Connection Test (during Test check)       --> Selected Test Proxy
-  |-- 3. Enabled YouTube / Twitch Routes (in proxy order)    --> First Matching Proxy
-  |-- 4. Active Global Fallback Proxy                        --> Global Fallback Proxy
-  `-- 5. Otherwise                                           --> DIRECT
+  |-- 1. Chrome & Google Service Bypass (enabled by default)       --> DIRECT
+  |-- 2. Temporary Connection Test (during Test check)             --> Selected Test Proxy
+  |-- 3. Enabled YouTube, Twitch & Custom Routes (in proxy order)  --> First Matching Proxy
+  |-- 4. Active Global Fallback Proxy                              --> Global Fallback Proxy
+  `-- 5. Otherwise                                                 --> DIRECT
 ```
+
+## Known Limitations
+
+- **Twitch maximum quality (1080p60fps):** Twitch Smart-Link routing is capped at **1080p60fps** maximum stream quality because playback tokens are requested anonymously through the regional proxy.
+- **YouTube Music unavailable in ad-free regions:** Routing YouTube through an ad-free region also routes `music.youtube.com` as a subdomain of `youtube.com`. Because YouTube Music is not available in those regions, **YouTube Music will be unavailable** while YouTube routing is active on an ad-free region proxy.
+- **No extension-side SOCKS authentication:** Chrome does not support extension-provided username/password authentication for `SOCKS4` or `SOCKS5` proxies in PAC mode. Use an `HTTPS` or `HTTP` proxy endpoint for authenticated servers, or provider-side IP allowlisting for SOCKS.
 
 ## Features
 
-- **Per-Proxy Split-Tunneling:** Configure multiple proxies (`HTTPS` default, `HTTP`, `SOCKS4`, `SOCKS5`) and toggle **YouTube**, **Twitch**, or **Global fallback** from either the compact Popup or full Settings page.
+- **Per-Proxy Split-Tunneling:** Configure multiple proxies (`HTTPS` default, `HTTP`, `SOCKS4`, `SOCKS5`) and toggle **YouTube**, **Twitch**, **Custom addresses**, or **Global fallback** from Settings or the compact Popup.
+- **Optional Global Proxy Authentication:** Configure one shared username and password in Settings to automatically authenticate all HTTP/HTTPS proxies without their own saved credentials. Per-proxy credentials take priority, and SOCKS proxies are unaffected.
 - **On-Demand Connection Verification:** Test individual proxies against public IP verification endpoints (`cloudflare-trace`, `aws-checkip`, `ipify`, `icanhazip`) with short-lived caching and authoritative control verification.
 - **Browser-Level WebRTC Leak Protection:** Controls `chrome.privacy.network.webRTCIPHandlingPolicy` with `Off`, `Auto (Recommended)`, `Balanced`, and `Strict` modes tied to the master switch and active Global fallback.
 - **Authoritative Health Diagnostics:** Distinguishes requested vs. effective browser state, detects external proxy/WebRTC controller conflicts, reports master-paused state, and flags incomplete releases without exposing proxy hosts or secrets.
@@ -77,7 +86,7 @@ Load directly as an unpacked Chromium extension (Chrome 122+):
 
 - **Extension-Page-Only Messaging:** All 8 background `MSG` handlers are strictly restricted to extension pages (`chrome-extension://<id>`); none accept messages from content scripts.
 - **Route-Bound Proxy Authentication:** HTTP/HTTPS proxy credentials are encrypted locally in `chrome.storage.local` (AES-GCM + PBKDF2) and only answered when Chrome's proxy auth challenge matches the exact effective route host, port, and protocol, with per-request loop bounds.
-- **No Credential Leakage:** Saved passwords are never hydrated into UI inputs, never included in `PROXY_CONFIG_GET`, `HEALTH_GET`, or `CONFIG_EXPORT`, and automatically cleared/rejected for SOCKS proxies (which Chrome does not authenticate via extension PAC).
+- **No Credential Leakage:** Saved per-proxy and global passwords are never hydrated into UI inputs, never included in `CONFIG_GET`, `PROXY_CONFIG_GET`, `HEALTH_GET`, or `CONFIG_EXPORT`, cleared on `CONFIG_IMPORT`, and never released to SOCKS proxies (which Chrome does not authenticate via extension PAC).
 - **Strict UI Hardening:** Enforces `default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; object-src 'none';` on all extension pages and renders all dynamic strings exclusively via `textContent` and `.value` (zero `innerHTML`).
 
 ## Architecture

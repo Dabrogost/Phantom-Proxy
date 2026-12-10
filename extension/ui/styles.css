@@ -571,6 +571,27 @@ body.settings-body::-webkit-scrollbar-thumb:hover {
   color: #93c5fd;
 }
 
+.badge--global-auth {
+  font-size: 10px;
+  padding: 1px 6px;
+  background: var(--tw-purple-dim);
+  border-color: rgba(145, 70, 255, 0.42);
+  color: #d8c2ff;
+}
+
+.badge--custom {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 2px 7px;
+  background: var(--bg-surface);
+  border-color: var(--border-strong);
+  color: var(--text-secondary);
+}
+
+.popup-custom-badge {
+  margin-left: auto;
+}
+
 /* Proxy Cards */
 .proxy-list {
   display: flex;
@@ -922,6 +943,90 @@ body.settings-body::-webkit-scrollbar-thumb:hover {
   color: var(--text-primary);
 }
 
+/* Custom addresses */
+.custom-domains-block {
+  margin-top: 2px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.custom-domains-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.custom-domains-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.custom-domain-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.custom-domain-form .proxy-domain-input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+}
+
+.custom-domain-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.custom-domain-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px 3px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  max-width: 100%;
+}
+
+.custom-domain-host {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.custom-domain-remove-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 0 3px;
+  font-size: 14px;
+  line-height: 1;
+  border-radius: 3px;
+  transition: color 120ms ease, background-color 120ms ease;
+}
+
+.custom-domain-remove-btn:hover {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.16);
+}
+
+.custom-domain-remove-btn:focus-visible {
+  outline: 2px solid var(--tw-purple);
+  outline-offset: 1px;
+}
+
 /* Control rows */
 .control-stack {
   margin-top: 14px;
@@ -941,11 +1046,49 @@ body.settings-body::-webkit-scrollbar-thumb:hover {
   border-radius: 8px;
 }
 
+.control-row--stacked {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.control-row-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
 .control-info {
   display: flex;
   flex-direction: column;
   gap: 2px;
   cursor: pointer;
+  min-width: 0;
+}
+
+.control-info--static {
+  cursor: default;
+}
+
+.control-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.control-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.global-auth-form {
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
 }
 
 .control-title {
@@ -1132,9 +1275,14 @@ body.settings-body::-webkit-scrollbar-thumb:hover {
 @media (max-width: 600px) {
   .section-header,
   .proxy-card-top,
-  .control-row--select {
+  .control-row--select,
+  .control-row-header {
     flex-direction: column;
     align-items: stretch;
+  }
+
+  .control-actions {
+    justify-content: flex-end;
   }
 
   .section-header > .btn {

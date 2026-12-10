@@ -65,6 +65,7 @@ const PROXY_CONTROL_DIAGNOSTIC_ID = 'proxyControl';
 const EMPTY_ROUTE_MODEL = Object.freeze({
   specificRoutes: Object.freeze([]),
   globalRoute: null,
+  globalAuth: null,
   routeCount: 0,
   hasRoutes: false,
   globalRequested: false,
@@ -162,7 +163,6 @@ const YOUTUBE_SMART_LINK_DOMAINS = [
   'youtubei.googleapis.com',
   'youtube.googleapis.com'
 ];
-const ALLOWED_ROUTE_DOMAINS = new Set(['youtube.com', 'twitch.tv']);
 const SMART_TWITCH_SOURCE_DOMAINS = Object.freeze(['twitch.tv']);
 const SMART_TWITCH_EXACT_HOSTS = Object.freeze(['gql.twitch.tv', 'usher.ttvnw.net']);
 const SMART_TWITCH_SUFFIX_DOMAINS = Object.freeze(['playlist.ttvnw.net', 'playlist.live-video.net']);
@@ -190,7 +190,11 @@ function expandDomains(domains) {
 
 function buildPacDomainConditions(domains) {
   return domains
-    .map(d => `host === ${JSON.stringify(d)} || dnsDomainIs(host, ${JSON.stringify('.' + d)})`)
+    .map(d => (
+      isValidIpv4Host(d)
+        ? `host === ${JSON.stringify(d)}`
+        : `host === ${JSON.stringify(d)} || dnsDomainIs(host, ${JSON.stringify('.' + d)})`
+    ))
     .join(' || ');
 }
 
@@ -388,12 +392,40 @@ function isProxyEnabled(pc) {
   return pc?.enabled !== false;
 }
 
-function hasStoredAuth(pc) {
-  return !!(pc && pc.authIv && pc.authCipher);
+function isValidStoredAuthBlob(value, maxLen) {
+  return (
+    (typeof value === 'string' && value.length > 0 && value.length <= maxLen) ||
+    (Array.isArray(value) && value.length > 0 && value.length <= maxLen && value.every(n => Number.isInteger(n) && n >= 0 && n <= 255))
+  );
 }
 
-function getProxyTestCacheFingerprint(pc) {
+function hasStoredAuth(pc) {
+  return !!(
+    pc &&
+    typeof pc === 'object' &&
+    !Array.isArray(pc) &&
+    isValidStoredAuthBlob(pc.authIv, 128) &&
+    isValidStoredAuthBlob(pc.authCipher, 2048)
+  );
+}
+
+function normalizeGlobalProxyAuth(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  if (raw.enabled !== true || !hasStoredAuth(raw)) return null;
+  return {
+    authIv: raw.authIv,
+    authCipher: raw.authCipher
+  };
+}
+
+function getProxyTestCacheFingerprint(pc, globalAuth = null) {
   const normalized = canonicalizeProxyConfig(pc);
+  const usesGlobalFallbackAuth = !!(
+    normalized &&
+    (normalized.type === 'PROXY' || normalized.type === 'HTTPS') &&
+    !hasStoredAuth(pc) &&
+    hasStoredAuth(globalAuth)
+  );
   return JSON.stringify({
     id: normalized?.id,
     type: normalized?.type,
@@ -401,6 +433,8 @@ function getProxyTestCacheFingerprint(pc) {
     port: normalized?.port,
     enabled: normalized?.enabled === true,
     hasAuth: hasStoredAuth(pc),
+    usesGlobalFallbackAuth,
+    globalAuthIv: usesGlobalFallbackAuth ? globalAuth.authIv : null,
     revision: _proxyConfigRevision
   });
 }
@@ -410,7 +444,7 @@ function getEnabledRouteDomains(pc) {
   return pc.domains
     .filter(d => d && d.enabled !== false && typeof d.host === 'string')
     .map(d => normalizeProxyHost(d.host))
-    .filter(host => host && ALLOWED_ROUTE_DOMAINS.has(host));
+    .filter(Boolean);
 }
 
 function routeFingerprint(pc) {
@@ -424,6 +458,7 @@ function routeFingerprint(pc) {
 }
 
 function domainMatches(host, domain) {
+  if (isValidIpv4Host(domain)) return host === domain;
   return host === domain || host.endsWith('.' + domain);
 }
 
@@ -475,11 +510,19 @@ function resolveRouteForRequest(routeModel, requestUrl) {
 
 function findAuthProxyConfig(routeModel, requestUrl, challengerHost, challengerPort) {
   const route = resolveRouteForRequest(routeModel, requestUrl);
-  if (!route || (route.type !== 'PROXY' && route.type !== 'HTTPS') || !hasStoredAuth(route)) return null;
+  if (!route || (route.type !== 'PROXY' && route.type !== 'HTTPS')) return null;
   const host = normalizeProxyHost(challengerHost);
   const port = normalizeProxyPort(challengerPort);
   if (!host || port == null || host !== route.host || port !== route.port) return null;
-  return route;
+  if (hasStoredAuth(route)) return route;
+  if (hasStoredAuth(routeModel?.globalAuth)) {
+    return {
+      ...route,
+      authIv: routeModel.globalAuth.authIv,
+      authCipher: routeModel.globalAuth.authCipher
+    };
+  }
+  return null;
 }
 
 function isProxyEffectivelyRouted(pc) {
@@ -763,8 +806,12 @@ export function syncProxyState(proxyConfigs) {
 
 async function _syncProxyStateImpl(proxyConfigs, generation) {
   const sourceConfigs = Array.isArray(proxyConfigs) ? proxyConfigs : [];
-  const { config = {} } = await chrome.storage.local.get('config');
+  const [{ config = {} }, { globalProxyAuth = null }] = await Promise.all([
+    chrome.storage.local.get('config'),
+    chrome.storage.local.get('globalProxyAuth')
+  ]);
   if (generation !== _routeGeneration) return getStaleProxyRuntimeStatusSnapshot();
+  const normalizedGlobalAuth = normalizeGlobalProxyAuth(globalProxyAuth);
   const masterEnabled = config?.enabled !== false;
   if (!masterEnabled) _currentTestSession = null;
   let globalEnabled = config?.globalProxyEnabled === true;
@@ -863,6 +910,7 @@ async function _syncProxyStateImpl(proxyConfigs, generation) {
   const requestedRouteModel = {
     specificRoutes,
     globalRoute,
+    globalAuth: normalizedGlobalAuth,
     routeCount: routeKeys.size,
     hasRoutes: routeKeys.size > 0,
     globalRequested: masterEnabled && globalEnabled,
@@ -996,7 +1044,7 @@ async function canUseProxyTestCache(pc) {
   return status.effective.active && isProxyEffectivelyRouted(pc);
 }
 
-async function tryReuseProxyTestCache(pc, cacheFingerprint) {
+async function tryReuseProxyTestCache(pc, cacheFingerprint, globalAuth = null) {
   const cached = _proxyTestCache.get(pc.id);
   if (
     cached?.ok !== true ||
@@ -1008,7 +1056,7 @@ async function tryReuseProxyTestCache(pc, cacheFingerprint) {
   if (
     await canUseProxyTestCache(pc) &&
     _proxyTestCache.get(pc.id) === cached &&
-    getProxyTestCacheFingerprint(pc) === cacheFingerprint &&
+    getProxyTestCacheFingerprint(pc, globalAuth) === cacheFingerprint &&
     Date.now() - cached.checkedAt < PROXY_TEST_CACHE_TTL_MS
   ) {
     const { checkedAt, fingerprint, ...cachedResult } = cached;
@@ -1021,7 +1069,13 @@ async function tryReuseProxyTestCache(pc, cacheFingerprint) {
 }
 
 export async function runProxyTest(proxyId) {
-  const { proxyConfigs: cachedProxyConfigs = [] } = await chrome.storage.local.get('proxyConfigs');
+  const [
+    { proxyConfigs: cachedProxyConfigs = [] },
+    { globalProxyAuth: cachedGlobalProxyAuth = null }
+  ] = await Promise.all([
+    chrome.storage.local.get('proxyConfigs'),
+    chrome.storage.local.get('globalProxyAuth')
+  ]);
   const cachedPc = proxyId === undefined
     ? null
     : cachedProxyConfigs.find(p => p.id === proxyId && isSafeProxyConfig(p) && isProxyEnabled(p));
@@ -1030,15 +1084,22 @@ export async function runProxyTest(proxyId) {
     return { ok: false, error: 'Proxy not configured' };
   }
 
-  const cacheFingerprint = getProxyTestCacheFingerprint(cachedPc);
-  const reusedResult = await tryReuseProxyTestCache(cachedPc, cacheFingerprint);
+  const cachedGlobalAuth = normalizeGlobalProxyAuth(cachedGlobalProxyAuth);
+  const cacheFingerprint = getProxyTestCacheFingerprint(cachedPc, cachedGlobalAuth);
+  const reusedResult = await tryReuseProxyTestCache(cachedPc, cacheFingerprint, cachedGlobalAuth);
   if (reusedResult) return reusedResult;
 
   const currentLock = _proxyTestLock;
   const nextLock = (async () => {
     await currentLock;
     try {
-      const { proxyConfigs = [] } = await chrome.storage.local.get('proxyConfigs');
+      const [
+        { proxyConfigs = [] },
+        { globalProxyAuth = null }
+      ] = await Promise.all([
+        chrome.storage.local.get('proxyConfigs'),
+        chrome.storage.local.get('globalProxyAuth')
+      ]);
       const pc = proxyId === undefined
         ? null
         : proxyConfigs.find(p => p.id === proxyId && isSafeProxyConfig(p) && isProxyEnabled(p));
@@ -1047,8 +1108,9 @@ export async function runProxyTest(proxyId) {
         return { ok: false, error: 'Proxy not configured' };
       }
 
-      const lockedCacheFingerprint = getProxyTestCacheFingerprint(pc);
-      const lockedReusedResult = await tryReuseProxyTestCache(pc, lockedCacheFingerprint);
+      const lockedGlobalAuth = normalizeGlobalProxyAuth(globalProxyAuth);
+      const lockedCacheFingerprint = getProxyTestCacheFingerprint(pc, lockedGlobalAuth);
+      const lockedReusedResult = await tryReuseProxyTestCache(pc, lockedCacheFingerprint, lockedGlobalAuth);
       if (lockedReusedResult) return lockedReusedResult;
 
       const canonicalPc = canonicalizeProxyConfig(pc);
@@ -1081,7 +1143,13 @@ export async function runProxyTest(proxyId) {
           if (!effectiveStatus.effective.active || !isProxyEffectiveForTestEndpoints(pc)) {
             return { ok: false, error: 'Proxy route lost control during test' };
           }
-          const { proxyConfigs: latestProxyConfigs = [] } = await chrome.storage.local.get('proxyConfigs');
+          const [
+            { proxyConfigs: latestProxyConfigs = [] },
+            { globalProxyAuth: latestGlobalProxyAuth = null }
+          ] = await Promise.all([
+            chrome.storage.local.get('proxyConfigs'),
+            chrome.storage.local.get('globalProxyAuth')
+          ]);
           const latestPc = latestProxyConfigs.find(candidate =>
             candidate.id === pc.id && isSafeProxyConfig(candidate) && isProxyEnabled(candidate)
           );
@@ -1089,16 +1157,19 @@ export async function runProxyTest(proxyId) {
               !isProxyEffectiveForTestEndpoints(latestPc)) {
             return { ok: false, error: 'Proxy route changed during test' };
           }
+          const latestFingerprint = getProxyTestCacheFingerprint(latestPc, normalizeGlobalProxyAuth(latestGlobalProxyAuth));
           const { ip, providerId } = result;
-          const success = {
-            ok: true,
-            proxyId: pc.id,
-            ip,
-            providerId,
-            fingerprint: lockedCacheFingerprint,
-            checkedAt: Date.now()
-          };
-          _proxyTestCache.set(pc.id, success);
+          if (latestFingerprint === lockedCacheFingerprint) {
+            const success = {
+              ok: true,
+              proxyId: pc.id,
+              ip,
+              providerId,
+              fingerprint: lockedCacheFingerprint,
+              checkedAt: Date.now()
+            };
+            _proxyTestCache.set(pc.id, success);
+          }
           return { ok: true, proxyId: pc.id, ip, providerId };
         }
         return { ok: false, error: result.error };
@@ -1123,6 +1194,7 @@ export async function runProxyTest(proxyId) {
 chrome.storage.onChanged.addListener(async (changes, area) => {
   if (area !== 'local') return;
   const proxyConfigsChanged = !!changes.proxyConfigs;
+  const globalAuthChanged = !!changes.globalProxyAuth;
   const oldC = changes.config?.oldValue;
   const newC = changes.config?.newValue;
   const routingConfigChanged = !!changes.config && (
@@ -1131,10 +1203,10 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
     oldC?.globalProxyId !== newC?.globalProxyId ||
     oldC?.chromeServiceProxyBypass !== newC?.chromeServiceProxyBypass
   );
-  if (!proxyConfigsChanged && !routingConfigChanged) return;
-  if (!proxyConfigsChanged && routingConfigChanged && consumeSelfGlobalCleanup(oldC, newC)) return;
+  if (!proxyConfigsChanged && !routingConfigChanged && !globalAuthChanged) return;
+  if (!proxyConfigsChanged && !globalAuthChanged && routingConfigChanged && consumeSelfGlobalCleanup(oldC, newC)) return;
 
-  if (proxyConfigsChanged) {
+  if (proxyConfigsChanged || globalAuthChanged) {
     _proxyConfigRevision++;
     _proxyTestCache.clear();
   }

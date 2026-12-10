@@ -1,6 +1,6 @@
 # Media Proxy Router
 
-Phantom Proxy is a standalone split-tunnel proxy router dedicated to **Global**, **YouTube**, and **Twitch** routing. Traffic for enabled services flows through your configured proxy server while the rest of your browser traffic stays on your direct, local connection (unless you enable **Global fallback**).
+Phantom Proxy is a standalone split-tunnel proxy router featuring dedicated **YouTube** and **Twitch** Smart-Link toggles, **Custom addresses** (without auto-link expansion), and **Global fallback** routing. Traffic for enabled services and custom addresses flows through your configured proxy server while the rest of your browser traffic stays on your direct, local connection (unless you enable **Global fallback**).
 
 Routing operates entirely within the browser via dynamic Proxy Auto-Configuration (PAC) scripts, so it does not require a system-level VPN installation.
 
@@ -10,16 +10,16 @@ Have the protocol, host, port, and any supported credentials supplied by your pr
 
 1. Open **Settings -> Proxies** and click **Add proxy**.
 2. Select the proxy protocol and enter the host and port supplied by your provider. Enter the host without a protocol prefix.
-3. For an HTTP/HTTPS proxy, enter a username and password if required.
+3. For an HTTP/HTTPS proxy, enter a username and password if required, or leave them blank to use optional **Global proxy authentication** if configured below the proxy list.
 4. Click **Save proxy**.
-5. Choose the routing options for that proxy: toggle **YouTube**, toggle **Twitch**, or click **Global fallback**.
+5. Choose the routing options for that proxy: toggle **YouTube**, toggle **Twitch**, add any **Custom addresses** (exact host and subdomains only, with no auto-link expansion), or click **Global fallback**.
 6. Review the automatic connection check, or click **Test** to check again. Review **Health** if routing is unavailable.
 
 Master routing and the proxy's own switch must be on for routing to take effect. See [Smart-Link Auto-Expansion](#smart-link-auto-expansion) for how YouTube and Twitch routes are expanded.
 
 ## Supported Protocols
 
-Phantom Proxy supports `HTTP`, `HTTPS`, `SOCKS4`, and `SOCKS5` proxies. Choose the protocol from the proxy setup dropdown, then enter the proxy host without a protocol prefix.
+Phantom Proxy supports `HTTPS`, `HTTP`, `SOCKS4`, and `SOCKS5` proxies. Choose the protocol from the proxy setup dropdown, then enter the proxy host without a protocol prefix.
 
 SOCKS4/SOCKS5 proxies are supported only when they do not require username/password authentication. Chrome extensions can provide credentials for HTTP/HTTPS proxy authentication challenges, but Chrome does not expose SOCKS username/password authentication to extensions through the proxy/PAC flow.
 
@@ -27,9 +27,11 @@ For authenticated SOCKS providers, use provider-side IP allowlisting if availabl
 
 ## Security
 
-Your proxy credentials, username and password, are stored locally in an obfuscated form using a bundled extension key. They are decoded in memory only for a genuine proxy-authentication challenge. Phantom Proxy requires the exact normalized host, port, and HTTP/HTTPS proxy type to match the route currently effective in Chrome. Disabled, deleted, stale, unrouted, master-paused, test-inactive, or externally controlled proxy records receive no credentials. Authentication attempts are bounded per request to prevent challenge loops.
+Your proxy credentials (both per-proxy and optional **Global proxy authentication** username and password) are stored locally in an obfuscated form using a bundled extension key. When **Global proxy authentication** is enabled, HTTP/HTTPS proxies without their own saved credentials automatically fall back to the shared global credentials; per-proxy credentials always take priority, and SOCKS4/SOCKS5 proxies never receive stored credentials.
 
-This can reduce casual readability in extension storage, but it is not strong encryption and is not a substitute for operating-system or browser-profile security. Settings backups omit stored credentials.
+Credentials are decoded in memory only for a genuine proxy-authentication challenge. Phantom Proxy requires the exact normalized host, port, and HTTP/HTTPS proxy type to match the route currently effective in Chrome. Disabled, deleted, stale, unrouted, master-paused, test-inactive, or externally controlled proxy records receive no credentials. Authentication attempts are bounded per request to prevent challenge loops.
+
+This can reduce casual readability in extension storage, but it is not strong encryption and is not a substitute for operating-system or browser-profile security. Settings backups omit both per-proxy and global credentials, and importing a backup clears existing stored credentials.
 
 ## Connection Verification
 
@@ -112,7 +114,7 @@ These card labels are not proof that Chrome accepted Phantom Proxy's PAC setting
 
 ## Smart-Link Auto-Expansion
 
-To reduce infinite spin and geo-blocking issues caused by route mismatches between a site's UI and its video delivery network, Phantom Proxy uses fixed Smart-Link rules exclusively for **YouTube** and **Twitch**:
+To reduce infinite spin and geo-blocking issues caused by route mismatches between a site's UI and its video delivery network, Phantom Proxy applies Smart-Link rules exclusively to the **YouTube** and **Twitch** toggles. Custom addresses added under **Custom addresses** are routed strictly as exact host/subdomain (or exact IPv4) matches with no automatic expansion:
 
-- **YouTube**: Enabling YouTube routes `youtube.com` along with `googlevideo.com`, `ytimg.com`, `ggpht.com`, `youtube-nocookie.com`, `youtu.be`, `youtubei.googleapis.com`, and `youtube.googleapis.com`.
-- **Twitch**: Enabling Twitch routes only the playback token and HLS manifest endpoints (`gql.twitch.tv`, `usher.ttvnw.net`, `video-weaver.*.hls.ttvnw.net`, `*.playlist.ttvnw.net`, and `*.playlist.live-video.net`), keeps `www.twitch.tv`, static CDNs (`*.twitchcdn.net`, `*.jtvnw.net`), and `video-edge-*` video segments direct, and conditionally strips the `Authorization` header on `PlaybackAccessToken` GraphQL requests while the Twitch proxy route is active so logged-in sessions receive anonymous regional tokens without disrupting chat, channel points, or subscriptions.
+- **YouTube**: Enabling YouTube routes `youtube.com` along with `googlevideo.com`, `ytimg.com`, `ggpht.com`, `youtube-nocookie.com`, `youtu.be`, `youtubei.googleapis.com`, and `youtube.googleapis.com`. Because `music.youtube.com` is covered as a subdomain of `youtube.com`, **YouTube Music will be unavailable** when routing YouTube through an ad-free region.
+- **Twitch**: Enabling Twitch routes only the playback token and HLS manifest endpoints (`gql.twitch.tv`, `usher.ttvnw.net`, `video-weaver.*.hls.ttvnw.net`, `*.playlist.ttvnw.net`, and `*.playlist.live-video.net`), keeps `www.twitch.tv`, static CDNs (`*.twitchcdn.net`, `*.jtvnw.net`), and `video-edge-*` video segments direct, and conditionally strips the `Authorization` header on `PlaybackAccessToken` GraphQL requests while the Twitch proxy route is active so logged-in sessions receive anonymous regional tokens without disrupting chat, channel points, or subscriptions. Stream quality is capped at **1080p60fps** maximum while Twitch Smart-Link routing is active.
