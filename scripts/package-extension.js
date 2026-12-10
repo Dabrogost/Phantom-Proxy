@@ -9,7 +9,8 @@ const distDir = path.join(repoRoot, 'dist');
 
 const RELEASE_DOC_FILES = [
   'docs/MEDIA_PROXY_ROUTER.md',
-  'docs/testing.md'
+  'docs/testing.md',
+  'docs/logo.png'
 ];
 
 const REQUIRED_RELEASE_FILES = [
