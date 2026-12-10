@@ -827,6 +827,82 @@ test('Proxy PAC hardening', async (t) => {
     assert.strictEqual(executeCalls.length, 0);
     assert.strictEqual(harness.healthDiagnostics.some(entry => entry.id === 'proxyControl'), false);
   });
+
+  await t.test('Twitch handler never runs unless an enabled non-global proxy has the Twitch toggle active and effective', async () => {
+    const harness = createProxySandbox({ config: { enabled: true } });
+    let registered = [];
+    const executed = [];
+    harness.chrome.scripting = {
+      getRegisteredContentScripts: async ({ ids } = {}) => registered.filter(s => !ids || ids.includes(s.id)),
+      registerContentScripts: async (scripts) => { registered.push(...scripts); },
+      unregisterContentScripts: async ({ ids } = {}) => { registered = registered.filter(s => !ids || !ids.includes(s.id)); },
+      executeScript: async (call) => { executed.push(call); }
+    };
+    harness.chrome.tabs = { query: async () => [{ id: 101 }] };
+
+    // 1. Custom addresses (even www.twitch.tv / gql.twitch.tv) + YouTube must NOT register Twitch handler
+    await harness.syncProxyState([
+      baseProxy({
+        id: 1,
+        type: 'HTTPS',
+        host: 'node.example.com',
+        port: 8443,
+        domains: [
+          { host: 'youtube.com', enabled: true },
+          { host: 'www.twitch.tv', enabled: true },
+          { host: 'gql.twitch.tv', enabled: true },
+          { host: 'twitch.tv', enabled: false }
+        ]
+      })
+    ]);
+    assert.strictEqual(registered.length, 0);
+    assert.strictEqual(executed.length, 0);
+
+    // 2. Disabled proxy or unaccepted draft with Twitch toggle ON must NOT register Twitch handler
+    await harness.syncProxyState([
+      baseProxy({ id: 1, enabled: false, domains: [{ host: 'twitch.tv', enabled: true }] }),
+      baseProxy({ id: 2, accepted: false, domains: [{ host: 'twitch.tv', enabled: true }] })
+    ]);
+    assert.strictEqual(registered.length, 0);
+    assert.strictEqual(executed.length, 0);
+
+    // 3. Global Fallback proxy with hidden twitch.tv domain must NOT register Twitch handler
+    harness.storage.config = { enabled: true, globalProxyEnabled: true, globalProxyId: 1 };
+    await harness.syncProxyState([
+      baseProxy({ id: 1, domains: [{ host: 'twitch.tv', enabled: true }] })
+    ]);
+    assert.strictEqual(registered.length, 0);
+    assert.strictEqual(executed.length, 0);
+
+    // 4. External proxy conflict with Twitch toggle ON must NOT register Twitch handler
+    harness.storage.config = { enabled: true, globalProxyEnabled: false, globalProxyId: null };
+    harness.proxySetting.levelOfControl = 'controlled_by_other_extensions';
+    harness.proxySetting.value = { mode: 'fixed_servers' };
+    await harness.syncProxyState([
+      baseProxy({ id: 1, domains: [{ host: 'twitch.tv', enabled: true }] })
+    ]);
+    assert.strictEqual(registered.length, 0);
+    assert.strictEqual(executed.length, 0);
+
+    // 5. Controllable + Twitch toggle ON registers handler
+    harness.proxySetting.levelOfControl = 'controllable_by_this_extension';
+    harness.proxySetting.value = { mode: 'system' };
+    await harness.syncProxyState([
+      baseProxy({ id: 1, domains: [{ host: 'youtube.com', enabled: true }, { host: 'twitch.tv', enabled: true }] })
+    ]);
+    assert.strictEqual(registered.length, 1);
+    assert.strictEqual(executed.filter(c => c.files?.[0] === 'content/twitch_handler.js').length, 1);
+
+    // 6. Turning Twitch toggle OFF while YouTube & Master stay ON immediately unregisters and deactivates open tabs
+    await harness.syncProxyState([
+      baseProxy({ id: 1, domains: [{ host: 'youtube.com', enabled: true }] })
+    ]);
+    assert.strictEqual(registered.length, 0);
+    assert.strictEqual(
+      executed.filter(c => typeof c.func === 'function' && c.args?.[0] === '__PHANTOM_PROXY_TWITCH_STATE__').length,
+      1
+    );
+  });
 });
 
 test('Proxy test runner hardening', async (t) => {

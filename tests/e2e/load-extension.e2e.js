@@ -184,4 +184,134 @@ test('loaded extension E2E smoke', async (t) => {
     assert.deepStrictEqual(popup.errors, [], `Popup workflow errors: ${popup.errors.join('; ')}`);
     assert.deepStrictEqual(settings.errors, [], `Settings workflow errors: ${settings.errors.join('; ')}`);
   });
+
+  await t.test('twitch_handler.js is registered in Chrome only while the Twitch toggle is active on an enabled non-global proxy', async () => {
+    const getTwitchScripts = () => evaluate(
+      browser.cdp,
+      browser.workerSession,
+      'chrome.scripting.getRegisteredContentScripts({ ids: ["phantom_proxy_twitch"] })'
+    );
+
+    const settings = await openExtensionPage(browser.cdp, browser.extensionId, 'ui/settings.html');
+    await waitFor(async () => {
+      return await evaluate(browser.cdp, settings.sessionId, 'Boolean(document.getElementById("addProxyBtn"))');
+    }, 'settings ready for twitch registration test');
+
+    // Clean state: no scripts registered
+    const initialScripts = await getTwitchScripts();
+    assert.deepStrictEqual(initialScripts, []);
+
+    // YouTube + custom addresses (including www.twitch.tv) with Twitch toggle OFF -> still NOT registered
+    await sendRuntimeMessage(browser.cdp, settings.sessionId, {
+      type: 'PROXY_CONFIG_SET',
+      proxyConfigs: [{
+        id: 77,
+        name: 'Twitch Gate Node',
+        host: 'twitch-gate.proxy.invalid',
+        port: 8443,
+        type: 'HTTPS',
+        accepted: true,
+        enabled: true,
+        domains: [
+          { host: 'youtube.com', enabled: true },
+          { host: 'www.twitch.tv', enabled: true }
+        ]
+      }]
+    });
+    await waitFor(async () => {
+      const health = await sendRuntimeMessage(browser.cdp, settings.sessionId, { type: 'HEALTH_GET' });
+      return health?.proxy?.effectiveRouting === true ? health : null;
+    }, 'effective non-Twitch routing');
+    assert.deepStrictEqual(await getTwitchScripts(), []);
+
+    // Turn Twitch toggle ON -> phantom_proxy_twitch registers cleanly
+    await sendRuntimeMessage(browser.cdp, settings.sessionId, {
+      type: 'PROXY_CONFIG_SET',
+      proxyConfigs: [{
+        id: 77,
+        name: 'Twitch Gate Node',
+        host: 'twitch-gate.proxy.invalid',
+        port: 8443,
+        type: 'HTTPS',
+        accepted: true,
+        enabled: true,
+        domains: [
+          { host: 'youtube.com', enabled: true },
+          { host: 'twitch.tv', enabled: true }
+        ]
+      }]
+    });
+    const registeredScripts = await waitFor(async () => {
+      const scripts = await getTwitchScripts();
+      return scripts.length === 1 ? scripts : null;
+    }, 'twitch handler registration when toggle ON');
+    assert.strictEqual(registeredScripts[0].id, 'phantom_proxy_twitch');
+    assert.deepStrictEqual(registeredScripts[0].js, ['content/twitch_handler.js']);
+    assert.strictEqual(registeredScripts[0].world, 'MAIN');
+    assert.strictEqual(registeredScripts[0].runAt, 'document_start');
+
+    // Selecting this proxy as Global Fallback unregisters twitch_handler.js
+    await sendRuntimeMessage(browser.cdp, settings.sessionId, {
+      type: 'CONFIG_SET',
+      config: { globalProxyEnabled: true, globalProxyId: 77 }
+    });
+    await waitFor(async () => {
+      const scripts = await getTwitchScripts();
+      return scripts.length === 0 ? scripts : null;
+    }, 'twitch handler unregistration during global fallback');
+
+    // Disabling Global Fallback re-registers twitch_handler.js (since Twitch toggle is still ON)
+    await sendRuntimeMessage(browser.cdp, settings.sessionId, {
+      type: 'CONFIG_SET',
+      config: { globalProxyEnabled: false, globalProxyId: null }
+    });
+    await waitFor(async () => {
+      const scripts = await getTwitchScripts();
+      return scripts.length === 1 ? scripts : null;
+    }, 'twitch handler re-registration after leaving global fallback');
+
+    // Disabling Master Routing unregisters twitch_handler.js
+    await sendRuntimeMessage(browser.cdp, settings.sessionId, {
+      type: 'CONFIG_SET',
+      config: { enabled: false }
+    });
+    await waitFor(async () => {
+      const scripts = await getTwitchScripts();
+      return scripts.length === 0 ? scripts : null;
+    }, 'twitch handler unregistration when master OFF');
+
+    // Re-enabling Master Routing re-registers twitch_handler.js
+    await sendRuntimeMessage(browser.cdp, settings.sessionId, {
+      type: 'CONFIG_SET',
+      config: { enabled: true }
+    });
+    await waitFor(async () => {
+      const scripts = await getTwitchScripts();
+      return scripts.length === 1 ? scripts : null;
+    }, 'twitch handler re-registration when master ON');
+
+    // Turning Twitch toggle OFF (keeping YouTube ON) unregisters twitch_handler.js
+    await sendRuntimeMessage(browser.cdp, settings.sessionId, {
+      type: 'PROXY_CONFIG_SET',
+      proxyConfigs: [{
+        id: 77,
+        name: 'Twitch Gate Node',
+        host: 'twitch-gate.proxy.invalid',
+        port: 8443,
+        type: 'HTTPS',
+        accepted: true,
+        enabled: true,
+        domains: [{ host: 'youtube.com', enabled: true }]
+      }]
+    });
+    await waitFor(async () => {
+      const scripts = await getTwitchScripts();
+      return scripts.length === 0 ? scripts : null;
+    }, 'twitch handler unregistration when Twitch toggle OFF');
+
+    // Clean up
+    await sendRuntimeMessage(browser.cdp, settings.sessionId, { type: 'PROXY_CONFIG_SET', proxyConfigs: [] });
+    settings.disposeListeners();
+    assert.deepStrictEqual(settings.errors, [], `Twitch gating test errors: ${settings.errors.join('; ')}`);
+  });
 });
