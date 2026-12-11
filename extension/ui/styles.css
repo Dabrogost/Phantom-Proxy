@@ -255,6 +255,7 @@ body.settings-body::-webkit-scrollbar-thumb:hover {
   color: #fde68a;
 }
 
+/* Settings Sections */
 .settings-container {
   max-width: 780px;
   margin: 0 auto;

@@ -6,7 +6,7 @@ if (typeof window.MSG === 'undefined') {
   /**
    * Global message type definitions for consistent communication.
    * NOTE: Keep in sync with messageTypes.js (the ES-module form used by
-   * background.js).
+   * background/handlers/index.js).
    */
   window.MSG = {
     CONFIG_GET: 'CONFIG_GET',

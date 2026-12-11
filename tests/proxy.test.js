@@ -464,7 +464,7 @@ test('Proxy PAC hardening', async (t) => {
     assert.strictEqual(valid.storageSetCalls.length, 0);
 
     const invalid = createProxySandbox({
-      config: { enabled: false, networkBlocking: false, globalProxyEnabled: true, globalProxyId: 10 }
+      config: { enabled: false, chromeServiceProxyBypass: false, globalProxyEnabled: true, globalProxyId: 10 }
     });
     await invalid.syncProxyState([
       baseProxy({ id: 10, host: 'bad.example.com', domains: [], accepted: false })
@@ -472,7 +472,7 @@ test('Proxy PAC hardening', async (t) => {
 
     assert.deepStrictEqual(plain(invalid.storage.config), {
       enabled: false,
-      networkBlocking: false,
+      chromeServiceProxyBypass: false,
       globalProxyEnabled: false,
       globalProxyId: null
     });
@@ -535,13 +535,13 @@ test('Proxy PAC hardening', async (t) => {
 
     await harness.syncProxyState([
       baseProxy({ id: 1, host: 'vpn.example.com', domains: [] }),
-      baseProxy({ id: 2, host: 'bz1.example.com', domains: [{ host: 'youtube.com', enabled: true }] })
+      baseProxy({ id: 2, host: 'media.example.com', domains: [{ host: 'youtube.com', enabled: true }] })
     ]);
 
     const pac = pacData(harness);
-    const domainRuleIndex = pac.indexOf('return "PROXY bz1.example.com:8080"');
+    const domainRuleIndex = pac.indexOf('return "PROXY media.example.com:8080"');
     const globalFallbackIndex = pac.lastIndexOf('return "PROXY vpn.example.com:8080"');
-    assert.ok(domainRuleIndex > -1, 'expected BZ1 domain rule');
+    assert.ok(domainRuleIndex > -1, 'expected domain-specific rule');
     assert.ok(globalFallbackIndex > -1, 'expected VPN global fallback');
     assert.ok(domainRuleIndex < globalFallbackIndex, 'domain-specific rule must be evaluated before global fallback');
   });
@@ -587,7 +587,7 @@ test('Proxy PAC hardening', async (t) => {
 
   await t.test('clears global proxy enabled state when the selected proxy is deleted', async () => {
     const harness = createProxySandbox({
-      config: { enabled: false, networkBlocking: false, globalProxyEnabled: true, globalProxyId: 7 }
+      config: { enabled: false, chromeServiceProxyBypass: false, globalProxyEnabled: true, globalProxyId: 7 }
     });
 
     await harness.storageChangeListener({
@@ -599,7 +599,7 @@ test('Proxy PAC hardening', async (t) => {
 
     assert.deepStrictEqual(plain(harness.storage.config), {
       enabled: false,
-      networkBlocking: false,
+      chromeServiceProxyBypass: false,
       globalProxyEnabled: false,
       globalProxyId: null
     });
@@ -771,7 +771,7 @@ test('Proxy PAC hardening', async (t) => {
     assert.strictEqual(registered[0].world, 'MAIN');
     assert.strictEqual(executed.filter(c => c.files?.[0] === 'content/twitch_handler.js').length, 2);
 
-    // Disabling twitch.tv unregisters and notifies open Twitch tabs with active: false
+    // Disabling twitch.tv and master routing unregisters and notifies open Twitch tabs with active: false
     twProxy.domains[0].enabled = false;
     harness.storage.config = { enabled: false };
     await harness.syncProxyState([twProxy]);
@@ -2398,13 +2398,15 @@ test('Proxy wake and in-flight sync auth coordination', async t => {
   await t.test('active Global Fallback proxy ignores hidden YouTube/Twitch domains so sibling service routes win and Twitch handler stays off', async () => {
     const registerCalls = [];
     const harness = createProxySandbox({
-      config: { enabled: true, chromeServiceProxyBypass: false, globalProxyEnabled: true, globalProxyId: 1 },
-      scripting: {
-        getRegisteredContentScripts: async () => [],
-        registerContentScripts: async scripts => { registerCalls.push(...scripts); },
-        unregisterContentScripts: async () => {}
-      }
+      config: { enabled: true, chromeServiceProxyBypass: false, globalProxyEnabled: true, globalProxyId: 1 }
     });
+    harness.chrome.scripting = {
+      getRegisteredContentScripts: async () => [],
+      registerContentScripts: async scripts => { registerCalls.push(...scripts); },
+      unregisterContentScripts: async () => {},
+      executeScript: async () => {}
+    };
+    harness.chrome.tabs = { query: async () => [] };
 
     await harness.syncProxyState([
       baseProxy({

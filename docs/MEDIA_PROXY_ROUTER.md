@@ -45,15 +45,15 @@ A successful test displays the detected IP address. Results may be reused for up
 
 ## Global Proxy Fallback
 
-In addition to YouTube and Twitch routing, Phantom Proxy supports a **Global fallback** mode. Click **Global fallback** on a settings proxy card, or **Global** in the popup, to select that proxy for browser traffic that does not match an enabled YouTube or Twitch route.
+In addition to YouTube, Twitch, and custom address routing, Phantom Proxy supports a **Global fallback** mode. Click **Global fallback** on a settings proxy card, or **Global** in the popup, to select that proxy for browser traffic that does not match an enabled YouTube, Twitch, or custom address route.
 
-This is browser-level proxy routing, not a system VPN, while still allowing you to send YouTube or Twitch through a different proxy server simultaneously.
+This is browser-level proxy routing, not a system VPN, while still allowing you to send YouTube, Twitch, or custom addresses through a different proxy server simultaneously.
 
 The main switch on each proxy card is a per-proxy enabled/disabled control:
 
-- **Switch ON**: The proxy can route its enabled YouTube/Twitch options and serve as the selected global fallback.
-- **Switch OFF**: Routing pauses. Saved YouTube/Twitch toggles and the global fallback selection are preserved until the switch is turned back on.
-- **Global fallback**: Selects or clears the global fallback independently from the switch. The selected button is highlighted, and the card's YouTube/Twitch switches are hidden while it is the global fallback.
+- **Switch ON**: The proxy can route its enabled YouTube/Twitch toggles and custom addresses, and serve as the selected global fallback.
+- **Switch OFF**: Routing pauses. Saved YouTube/Twitch toggles, custom addresses, and the global fallback selection are preserved until the switch is turned back on.
+- **Global fallback**: Selects or clears the global fallback independently from the switch. The selected button is highlighted, and the card's YouTube/Twitch switches and custom addresses are hidden while it is the global fallback.
 
 ## Route Precedence
 
@@ -61,20 +61,20 @@ Phantom Proxy evaluates routes in this order:
 
 1. The enabled [Google and Chrome Domain Bypass](#google-and-chrome-domain-bypass) connects directly.
 2. A connection test temporarily routes its IP-check service domains through the proxy being tested.
-3. Enabled **YouTube** and **Twitch** routes are checked in saved proxy order. The first matching proxy wins.
+3. Enabled **YouTube**, **Twitch**, and **Custom address** routes are checked in saved proxy order. The first matching proxy wins.
 4. Unmatched traffic uses the enabled **Global fallback**, or connects directly if none is active.
 
-To change which proxy handles YouTube or Twitch when multiple proxies have the same option enabled, disable the service toggle on the earlier proxy or disable that proxy. A global fallback is for unmatched traffic; it is not a backup server used when a matching YouTube or Twitch proxy fails.
+To change which proxy handles YouTube, Twitch, or a custom address when multiple proxies have the same route enabled, disable or remove the route on the earlier proxy or disable that proxy. A global fallback is for unmatched traffic; it is not a backup server used when a matching YouTube, Twitch, or custom route proxy fails.
 
 ## Master Routing Lifecycle
 
-Master routing governs YouTube, Twitch, global-fallback, and test routing. Turning off Master Routing clears Chrome's proxy PAC preference and releases WebRTC privacy control while preserving saved proxies and routing selections.
+Master routing governs YouTube, Twitch, custom address, global-fallback, and test routing. Turning off Master Routing clears Chrome's proxy PAC preference and releases WebRTC privacy control while preserving saved proxies and routing selections.
 
 Chrome allows only one extension or policy controller to own proxy settings at a time. If another controller wins, Phantom Proxy separates **requested** from **effective** routing, withholds credentials, reports the conflict in Health, and removes dormant Phantom Proxy PAC state so an obsolete route cannot reactivate later. When Chrome reports that control is available again, Phantom Proxy automatically reconciles the latest stored intent.
 
 ## Google And Chrome Domain Bypass
 
-The setting labeled **Bypass Chrome browser services** inserts a fixed direct-connect list whenever Phantom Proxy installs a PAC route. It is enabled by default. Despite the label, it is not limited to internal browser requests or to Global Fallback: it also applies during YouTube/Twitch routing, affects normal page navigations and resources on matching hosts, and is evaluated before connection-test, service-specific, and global routes.
+The setting labeled **Bypass Chrome browser services** inserts a fixed direct-connect list whenever Phantom Proxy installs a PAC route. It is enabled by default. Despite the label, it is not limited to internal browser requests or to Global Fallback: it also applies during YouTube, Twitch, and custom address routing, affects normal page navigations and resources on matching hosts, and is evaluated before connection-test, service-specific, and global routes.
 
 The list covers each hostname below and its subdomains:
 
@@ -103,12 +103,14 @@ These modes follow the [Master Routing Lifecycle](#master-routing-lifecycle). If
 
 Proxy cards summarize saved route intent and the latest connection-test result:
 
-- **GLOBAL PROXY ACTIVE**: The server is selected for unmatched browser traffic. Direct-connect bypasses, browser-restricted traffic, and any enabled YouTube/Twitch route are exceptions.
+- **GLOBAL PROXY ACTIVE**: The server is selected for unmatched browser traffic. Direct-connect bypasses, browser-restricted traffic, and any enabled YouTube, Twitch, or custom address route are exceptions.
 - **ROUTING YOUTUBE**: The server handles YouTube traffic.
 - **ROUTING TWITCH**: The server handles Twitch playback token and HLS manifest traffic.
 - **ROUTING YOUTUBE & TWITCH**: The server handles both YouTube and Twitch traffic.
+- **ROUTING N DOMAIN(S)**: The server handles custom addresses only.
+- **ROUTING YOUTUBE/TWITCH + N CUSTOM**: The server handles enabled service route(s) alongside custom addresses.
 - **CONNECTED**: The server is ready but has no current routing assignments.
-- **DISABLED**: The proxy is saved but paused. Its service switches and global selection, if any, are preserved.
+- **DISABLED**: The proxy is saved but paused. Its service switches, custom addresses, and global selection, if any, are preserved.
 
 These card labels are not proof that Chrome accepted Phantom Proxy's PAC settings. The **Health** section is authoritative for requested, master-paused, effective, externally controlled, and incomplete-release state.
 

@@ -1,9 +1,9 @@
 /**
  * Proxy router: PAC script generation, domain expansion, auth handling,
- * and the per-proxy test runner.
+ * Twitch handler lifecycle, and the per-proxy test runner.
  *
- * Importing this module installs the storage and webRequest listeners and
- * reconciles stored proxy state on startup.
+ * Importing this module installs the storage, proxy.settings.onChange, and
+ * webRequest listeners and reconciles stored proxy state on startup.
  */
 
 'use strict';
@@ -877,8 +877,8 @@ async function _syncProxyStateImpl(proxyConfigs, generation) {
     const isSelectedGlobal = !!(selectedGlobalProxy && id === globalId);
 
     // Selected Global Fallback acts purely as the unmatched-traffic fallback so
-    // its hidden YouTube/Twitch toggles cannot shadow another proxy's explicit
-    // service routes or trigger the Twitch handler unexpectedly.
+    // its hidden YouTube/Twitch toggles and custom addresses cannot shadow
+    // another proxy's explicit routes or trigger the Twitch handler unexpectedly.
     if (isSelectedGlobal) {
       if (masterEnabled && pc.enabled) {
         fallbackStr = proxyStr;
@@ -891,7 +891,7 @@ async function _syncProxyStateImpl(proxyConfigs, generation) {
       ? buildRouteMatchers(getEnabledRouteDomains(pc))
       : { domains: [], exactHosts: [], hostPatterns: [], smartTwitch: false, hasMatchers: false };
 
-    // 1. Add Domain-Specific Rules
+    // Add domain-specific rules
     if (routeMatchers.hasMatchers) {
       scriptData += `  if (${buildPacRouteConditions(routeMatchers)}) return ${proxyStr};\n`;
       specificRoutes.push({
@@ -1016,9 +1016,6 @@ async function _syncProxyStateImpl(proxyConfigs, generation) {
   }
 }
 
-/**
- * Encapsulates the sequential lock + PAC-swap + fetch flow for a proxy test.
- */
 function finishProxyTestSession() {
   if (!_currentTestSession) return Promise.resolve();
   _currentTestSession = null;
@@ -1068,6 +1065,9 @@ async function tryReuseProxyTestCache(pc, cacheFingerprint, globalAuth = null) {
   return null;
 }
 
+/**
+ * Encapsulates the sequential lock + PAC-swap + fetch flow for a proxy test.
+ */
 export async function runProxyTest(proxyId) {
   const [
     { proxyConfigs: cachedProxyConfigs = [] },
@@ -1190,7 +1190,7 @@ export async function runProxyTest(proxyId) {
   return nextLock;
 }
 
-// Listen for proxy config changes to update PAC script dynamically
+// Listen for proxyConfigs, routing config, and globalProxyAuth changes to update routing dynamically
 chrome.storage.onChanged.addListener(async (changes, area) => {
   if (area !== 'local') return;
   const proxyConfigsChanged = !!changes.proxyConfigs;

@@ -231,9 +231,11 @@ test('Settings UI - credential safety (no password hydration, replace/preserve/c
   assert.strictEqual(replaceCall.proxyConfigs[0].credentialAction, 'replace');
   assert.strictEqual(replaceCall.proxyConfigs[0].username, 'only-user');
   assert.strictEqual(replaceCall.proxyConfigs[0].password, 'secret-pass');
+  const card3 = page.document.querySelector('.proxy-card');
+  assert.strictEqual(card3.querySelector('.proxy-user').value, '');
+  assert.strictEqual(card3.querySelector('.proxy-pass').value, '');
 
   // Switch to SOCKS5 hides/disables credential inputs and confirms clearing saved credentials
-  const card3 = page.document.querySelector('.proxy-card');
   card3.querySelector('.proxy-edit-btn').click();
   const typeSelect = card3.querySelector('.proxy-type');
   typeSelect.value = 'SOCKS5';
@@ -438,7 +440,7 @@ test('Settings UI - enable toggle independent of Global Fallback, service hiding
   const enabledToggle = card.querySelector('.proxy-enabled-toggle');
   const routingSection = card.querySelector('.routing-section');
 
-  // Enabling global requires confirm and hides YouTube/Twitch controls
+  // Enabling global requires confirm and hides YouTube/Twitch and custom address controls
   globalBtn.click();
   await flushUi();
   assert.strictEqual(page.getConfirmCalls(), 1);

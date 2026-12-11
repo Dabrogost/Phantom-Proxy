@@ -2,7 +2,7 @@
  * Coarse persisted health diagnostics for material background failures.
  *
  * Entries here are intentionally sanitized and status-oriented. Do not store
- * request URLs, proxy hosts, credentials, raw rules, or subscription bodies.
+ * request URLs, proxy hosts, credentials, or stored auth data.
  */
 
 'use strict';

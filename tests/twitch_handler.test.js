@@ -211,13 +211,19 @@ test('Smart Twitch handler', async (t) => {
     await worker.workerScope.fetch('https://gql.twitch.tv/gql', { method: 'POST', headers, body: gqlBody });
     assert.strictEqual(h.fetchCalls[1].headers.authorization, 'OAuth worker-tok');
     assert.strictEqual(h.fetchCalls[2].headers.authorization, 'OAuth worker-tok');
+    const passthroughBlobUrl = h.window.URL.createObjectURL(new h.window.Blob(['/* passthrough worker */'], { type: 'application/javascript' }));
+    const passthroughWorker = new h.window.Worker(passthroughBlobUrl);
+    h.window.URL.revokeObjectURL(passthroughBlobUrl);
+    assert.strictEqual(passthroughWorker.workerScope.fetch, h.baseFetch);
+    await passthroughWorker.workerScope.fetch('https://gql.twitch.tv/gql', { method: 'POST', headers, body: gqlBody });
+    assert.strictEqual(h.fetchCalls[3].headers.authorization, 'OAuth worker-tok');
 
     // Re-injecting handler re-activates cleanly without double-wrapping fetch
     const wrappedFetch = h.window.fetch;
     h.runHandlerAgain();
     assert.strictEqual(h.window.fetch, wrappedFetch);
     await worker.workerScope.fetch('https://gql.twitch.tv/gql', { method: 'POST', headers, body: gqlBody });
-    assert.strictEqual(h.fetchCalls[3].headers.authorization, undefined);
+    assert.strictEqual(h.fetchCalls[4].headers.authorization, undefined);
   });
 
   await t.test('strips Authorization for Uint8Array and Blob fetch bodies', async () => {

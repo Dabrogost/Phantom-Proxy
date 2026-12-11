@@ -153,8 +153,8 @@ test('Security Hardening - configState restricts keys to the 5 standalone proxy 
     globalProxyId: 42,
     chromeServiceProxyBypass: false,
     webRtcLeakProtection: 'strict',
-    networkBlocking: true,
-    accelerationSpeed: 8,
+    legacyFeatureFlag: true,
+    customThreshold: 8,
     unknownKey: 'evil'
   });
   assert.deepStrictEqual(JSON.parse(JSON.stringify(validated)), {
@@ -306,7 +306,7 @@ test('Security Hardening - settings export omits credentials and import validate
   // Reject wrong schema before touching storage
   const beforeSets = h.getSetCalls();
   const wrongSchema = await h.handleConfigImport({
-    settings: { ...exported, schema: 'chroma-settings' }
+    settings: { ...exported, schema: 'other-extension-settings' }
   });
   assert.strictEqual(wrongSchema.ok, false);
   assert.strictEqual(wrongSchema.phase, 'validation');
@@ -316,7 +316,7 @@ test('Security Hardening - settings export omits credentials and import validate
   const unknownKey = await h.handleConfigImport({
     settings: {
       ...exported,
-      config: { ...exported.config, networkBlocking: true }
+      config: { ...exported.config, unknownFlag: true }
     }
   });
   assert.strictEqual(unknownKey.ok, false);
@@ -422,7 +422,7 @@ test('Security Hardening - validates custom routing domains strictly and rejects
     assert.strictEqual(importRes.ok, false, `${badHost} import must be rejected`);
   }
 
-  // Enforces per-proxy custom domain cap (200)
+  // Enforces per-proxy domain cap (200)
   const overDomainCap = Array.from({ length: 201 }, (_, i) => ({ host: `d${i}.example.com`, enabled: true }));
   const overCapRes = await h.handleProxyConfigSet({
     proxyConfigs: [{
