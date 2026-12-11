@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="docs/logo.png" alt="Phantom Proxy" width="130" height="140">
+  <img src="docs/logo.png" alt="Phantom Proxy" width="120" height="140">
 
   <h1>Phantom Proxy</h1>
 
