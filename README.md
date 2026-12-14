@@ -17,6 +17,7 @@
 
   <p>
     <a href="#routing-model">Routing Model</a> &middot;
+    <a href="#suggested-proxy-countries">Suggested Countries</a> &middot;
     <a href="#known-limitations">Limitations</a> &middot;
     <a href="#compatibility">Compatibility</a> &middot;
     <a href="#features">Features</a> &middot;
@@ -56,6 +57,15 @@ Incoming Request
   |-- 4. Active Global Fallback Proxy                              --> Global Fallback Proxy
   `-- 5. Otherwise                                                 --> DIRECT
 ```
+
+## Suggested Proxy Countries
+
+Suggested proxy server locations for streaming routes:
+
+| Service | Suggested Countries / Locations |
+| :--- | :--- |
+| **YouTube** | Monaco, Port of Spain (Trinidad and Tobago), Belize, Albania |
+| **Twitch** | Albania |
 
 ## Known Limitations
 
