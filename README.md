@@ -81,13 +81,14 @@ Incoming Request
 
 ## Installation
 
-Load directly as an unpacked Chromium extension (Chrome 122+):
+Install from the latest release ZIP (Chrome 122+):
 
-1. Clone or download this repository.
-2. Open `chrome://extensions/` in Chrome or Chromium.
-3. Enable **Developer mode** in the top-right corner.
-4. Click **Load unpacked** and select the `extension/` directory.
-5. Open the Phantom Proxy popup or **Settings** to add your first proxy.
+1. Download the latest `phantom-proxy-v*.zip` from [GitHub Releases](https://github.com/Dabrogost/Phantom-Proxy/releases/latest).
+2. Extract the ZIP archive to a permanent folder on your computer.
+3. Open `chrome://extensions/` in Chrome or Chromium.
+4. Enable **Developer mode** in the top-right corner.
+5. Click **Load unpacked** and select the extracted folder (the directory containing `manifest.json`).
+6. Open the Phantom Proxy popup or **Settings** to add your first proxy.
 
 ## Security
 
